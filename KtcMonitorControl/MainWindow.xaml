@@ -1,0 +1,1755 @@
+<Window x:Class="KtcMonitorControl.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
+        Title="KTC M27P6S Control Center"
+        Height="780" Width="1040"
+        MinHeight="680" MinWidth="920"
+        WindowStartupLocation="CenterScreen"
+        Background="#12131A"
+        Foreground="#ECEFF4"
+        FontFamily="Segoe UI, Segoe UI Variable Display">
+
+    <Window.Resources>
+        <!-- Standardized 3-Tier Typography Scale -->
+        <sys:Double x:Key="FontTitle">16</sys:Double>
+        <sys:Double x:Key="FontBody">13</sys:Double>
+        <sys:Double x:Key="FontCaption">11</sys:Double>
+
+        <!-- Dark Gaming Palette matching KTC OSD -->
+        <SolidColorBrush x:Key="SidebarBackground" Color="#161823" />
+        <SolidColorBrush x:Key="SidebarBorder" Color="#232738" />
+        <SolidColorBrush x:Key="CardBackground" Color="#1C1E2B" />
+        <SolidColorBrush x:Key="CardBorder" Color="#2A2E42" />
+        <SolidColorBrush x:Key="AccentKtcPink" Color="#FF2E93" />
+        <SolidColorBrush x:Key="AccentKtcPinkDim" Color="#4D1532" />
+        <SolidColorBrush x:Key="AccentTeal" Color="#00E5FF" />
+        <SolidColorBrush x:Key="TextMain" Color="#ECEFF4" />
+        <SolidColorBrush x:Key="TextDim" Color="#8F96A8" />
+        <SolidColorBrush x:Key="ButtonHover" Color="#272A3C" />
+        <SolidColorBrush x:Key="ButtonActive" Color="#2E334A" />
+
+        <!-- Card Container Style -->
+        <Style x:Key="CardPanel" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource CardBackground}" />
+            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,14" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+
+        <!-- Section Banner Style -->
+        <Style x:Key="CategoryBanner" TargetType="Border">
+            <Setter Property="Background" Value="#1A1C29" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentKtcPink}" />
+            <Setter Property="BorderThickness" Value="3,0,0,0" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="Margin" Value="0,10,0,12" />
+            <Setter Property="CornerRadius" Value="0,6,6,0" />
+        </Style>
+
+        <Style x:Key="CategoryHeader" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="ItemTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+
+        <Style x:Key="SubLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource FontCaption}" />
+            <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,5,0,0" />
+        </Style>
+
+        <!-- Sidebar Navigation Tab Button (uniform padding & font) -->
+        <Style x:Key="NavTabButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#A0A7BD" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="Margin" Value="0,2,0,2" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}"
+                                Cursor="Hand">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource ButtonHover}" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource AccentKtcPinkDim}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentKtcPink}" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sidebar Action Button (exact same size/padding/font as NavTabButton) -->
+        <Style x:Key="SidebarActionButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="#222534" />
+            <Setter Property="BorderBrush" Value="#353A50" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource ButtonHover}" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentKtcPink}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Segmented Option Button -->
+        <Style x:Key="SegmentButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#D8DEE9" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="Background" Value="#222534" />
+            <Setter Property="BorderBrush" Value="#353A50" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5"
+                                Cursor="Hand">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource ButtonHover}" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentKtcPink}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource AccentKtcPinkDim}" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentKtcPink}" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Small Quick Button -->
+        <Style x:Key="QuickButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#8F96A8" />
+            <Setter Property="FontSize" Value="{StaticResource FontCaption}" />
+            <Setter Property="Background" Value="#222534" />
+            <Setter Property="BorderBrush" Value="#353A50" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource ButtonHover}" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Custom Saved Quick Value Pill -->
+        <Style x:Key="CustomQuickButton" TargetType="Button" BasedOn="{StaticResource QuickButton}">
+            <Setter Property="Foreground" Value="{StaticResource AccentTeal}" />
+            <Setter Property="BorderBrush" Value="#2B4B57" />
+            <Setter Property="Background" Value="#17242C" />
+        </Style>
+
+        <!-- Accent Action Button (Apply Preset / Save Preset) -->
+        <Style x:Key="AccentButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{StaticResource AccentKtcPinkDim}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentKtcPink}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="{StaticResource AccentKtcPink}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Toggle CheckBox for App Settings / Favorites (Custom Dark Template) -->
+        <Style x:Key="SettingCheckBox" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#D8DEE9" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="Margin" Value="0,4,16,4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+                            <Border x:Name="Box" Width="17" Height="17" CornerRadius="4"
+                                    Background="#161823" BorderBrush="#3C425C" BorderThickness="1.5"
+                                    VerticalAlignment="Center" Margin="0,0,8,0">
+                                <Path x:Name="CheckMark"
+                                      Data="M 3,8.5 L 6.5,12 L 13,4.5"
+                                      Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentKtcPink}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{StaticResource AccentKtcPink}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AccentKtcPink}"/>
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark Input TextBox -->
+        <Style x:Key="DarkTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="#161823" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="CaretBrush" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#353A50" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="{StaticResource FontBody}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="border" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentKtcPink}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark ComboBox & Item Styles -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#1C1E2B"/>
+            <Setter Property="Foreground" Value="#D8DEE9"/>
+            <Setter Property="FontSize" Value="{StaticResource FontBody}"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentKtcPinkDim}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2A2F45"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentTeal}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DarkComboBox" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Background" Value="#161823"/>
+            <Setter Property="BorderBrush" Value="#353A50"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="{StaticResource FontBody}"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Margin" Value="0,2,0,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleButton"
+                                          Focusable="False"
+                                          IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          ClickMode="Press">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="#161823" BorderBrush="#353A50" BorderThickness="1" CornerRadius="5">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="28"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Path Grid.Column="1" Data="M 0,0 L 4.5,5 L 9,0" Stroke="#8F96A8" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentKtcPink}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentKtcPink}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="10,6,28,6" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                <Border x:Name="DropDownBorder"
+                                        MinWidth="{TemplateBinding ActualWidth}"
+                                        MaxHeight="240"
+                                        Background="#1C1E2B" BorderBrush="#353A50" BorderThickness="1" CornerRadius="5" Margin="0,3,0,0">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel IsItemsHost="True"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- LEFT SIDEBAR -->
+        <Border Grid.Column="0" Background="{StaticResource SidebarBackground}" BorderBrush="{StaticResource SidebarBorder}" BorderThickness="0,0,1,0">
+            <Grid Margin="14,16,14,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Brand / Logo Area -->
+                <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                    <TextBlock Text="KTC M27P6S" FontSize="{StaticResource FontTitle}" FontWeight="Bold" Foreground="#FFFFFF" />
+                    <TextBlock Text="Control Center" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource AccentKtcPink}" FontWeight="SemiBold" Margin="0,1,0,8" />
+                    
+                    <Border Background="#1F2333" CornerRadius="4" Padding="8,5" Margin="0,2,0,0">
+                        <TextBlock x:Name="TxtSidebarMonitorInfo" Text="Connecting..." FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" />
+                    </Border>
+                </StackPanel>
+
+                <!-- Navigation Tabs (Left Sidebar — uniform icon column & aligned labels) -->
+                <StackPanel Grid.Row="1">
+                    <RadioButton x:Name="TabFavorites" GroupName="NavTabs" Style="{StaticResource NavTabButton}" IsChecked="True" Click="NavTab_Click" Tag="favorites">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Path Data="M12,2 L15.09,8.26 L22,9.27 L17,14.14 L18.18,21.02 L12,17.77 L5.82,21.02 L7,14.14 L2,9.27 L8.91,8.26 Z"
+                                  Width="15" Height="15" Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="Favorites" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabPresets" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="presets">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="⚡" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Presets" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+
+                    <Border Height="1" Background="#232738" Margin="4,7,4,7" />
+
+                    <RadioButton x:Name="TabDisplay" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="display">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="🖥️" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Display" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabColor" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="color">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="🎨" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Color" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabGaming" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="gaming">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="🎮" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Gaming Setup" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabAdvanced" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="advanced">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="⚙️" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Advanced Settings" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabInput" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="input">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="🔌" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="Input" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabSystem" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="system">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="💡" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="System Set" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+
+                    <Border Height="1" Background="#232738" Margin="4,7,4,7" />
+
+                    <RadioButton x:Name="TabAll" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="all">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="📋" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="All Settings" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                    <RadioButton x:Name="TabAppSettings" GroupName="NavTabs" Style="{StaticResource NavTabButton}" Click="NavTab_Click" Tag="appsettings">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="🔧" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Grid.Column="1" Text="App Settings" VerticalAlignment="Center"/>
+                        </Grid>
+                    </RadioButton>
+                </StackPanel>
+
+                <!-- Sidebar Bottom Actions (Refresh button matches nav tab size, centered content) -->
+                <StackPanel Grid.Row="2" Margin="0,10,0,0">
+                    <Button Click="BtnRefresh_Click" Style="{StaticResource SidebarActionButton}">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="↺" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="{StaticResource FontBody}"/>
+                            <TextBlock Text="Refresh Settings" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="DDC/CI Hardware Interface" FontSize="{StaticResource FontCaption}" Foreground="#5A6178" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- RIGHT CONTENT AREA -->
+        <Grid Grid.Column="1" Margin="20,16,20,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Top Header -->
+            <Border Grid.Row="0" Margin="0,0,0,14" Padding="0,0,0,10" BorderBrush="#232738" BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock x:Name="TxtActiveSectionTitle" Text="Favorites" FontSize="{StaticResource FontTitle}" FontWeight="Bold" Foreground="#FFFFFF" />
+                        <TextBlock x:Name="TxtActiveSectionSub" Text="Direct hardware control matching physical monitor OSD" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="#1D2233" CornerRadius="4" Padding="10,4" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtHeaderBadge" Text="Detecting..." FontSize="{StaticResource FontCaption}" FontWeight="SemiBold" Foreground="{StaticResource TextDim}" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Scrollable Content -->
+            <ScrollViewer x:Name="MainScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,10,0">
+
+                    <!-- Quick Presets Strip (shown on Favorites tab) -->
+                    <Border x:Name="CardQuickPresets" Style="{StaticResource CardPanel}" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Quick Presets" Style="{StaticResource ItemTitle}" Margin="0"/>
+                                <Button Grid.Column="1" Content="Manage Presets →" Style="{StaticResource QuickButton}" Click="BtnGoToPresets_Click"/>
+                            </Grid>
+                            <WrapPanel x:Name="PanelQuickPresetsStrip" Orientation="Horizontal"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Empty Favorites Hint -->
+                    <Border x:Name="BorderEmptyFavorites" Style="{StaticResource CardPanel}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="No favorite settings selected" Style="{StaticResource ItemTitle}" />
+                            <TextBlock Text="Open 'App Settings' in the left sidebar to choose which monitor controls appear in Favorites." Style="{StaticResource SubLabel}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Monitor Controls Container (grayed out while loading when LockControlsWhileLoading is enabled) -->
+                    <StackPanel x:Name="MonitorSettingsContainer">
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 1: DISPLAY                         -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelDisplay">
+                        <Border x:Name="BannerDisplay" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="DISPLAY" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Brightness (0x10) -->
+                        <Border x:Name="CardBrightness" Tag="brightness" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Brightness" Style="{StaticResource ItemTitle}" />
+                                    <TextBlock Grid.Column="1" x:Name="TxtBrightnessVal" Text="30%" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                </Grid>
+                                <Slider x:Name="SliderBrightness" Minimum="0" Maximum="100" Value="30" SmallChange="1" LargeChange="10"
+                                        Margin="0,4,0,8" ValueChanged="SliderBrightness_ValueChanged" />
+                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="25%" Style="{StaticResource QuickButton}" Click="BtnQuickBrightness_Click" Tag="25"/>
+                                    <Button Content="50%" Style="{StaticResource QuickButton}" Click="BtnQuickBrightness_Click" Tag="50"/>
+                                    <Button Content="75%" Style="{StaticResource QuickButton}" Click="BtnQuickBrightness_Click" Tag="75"/>
+                                    <Button Content="100%" Style="{StaticResource QuickButton}" Click="BtnQuickBrightness_Click" Tag="100"/>
+                                    <StackPanel x:Name="CustomQuickBrightness" Orientation="Horizontal"/>
+                                    <Button Content="+ Save" Style="{StaticResource QuickButton}" Click="BtnSaveCustomSlider_Click" Tag="brightness" ToolTip="Save current value (right-click a saved value to remove)"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Contrast (0x12) -->
+                        <Border x:Name="CardContrast" Tag="contrast" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Contrast" Style="{StaticResource ItemTitle}" />
+                                    <TextBlock Grid.Column="1" x:Name="TxtContrastVal" Text="50%" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                </Grid>
+                                <Slider x:Name="SliderContrast" Minimum="0" Maximum="100" Value="50" SmallChange="1" LargeChange="10"
+                                        Margin="0,4,0,8" ValueChanged="SliderContrast_ValueChanged" />
+                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="40%" Style="{StaticResource QuickButton}" Click="BtnQuickContrast_Click" Tag="40"/>
+                                    <Button Content="50%" Style="{StaticResource QuickButton}" Click="BtnQuickContrast_Click" Tag="50"/>
+                                    <Button Content="70%" Style="{StaticResource QuickButton}" Click="BtnQuickContrast_Click" Tag="70"/>
+                                    <Button Content="100%" Style="{StaticResource QuickButton}" Click="BtnQuickContrast_Click" Tag="100"/>
+                                    <StackPanel x:Name="CustomQuickContrast" Orientation="Horizontal"/>
+                                    <Button Content="+ Save" Style="{StaticResource QuickButton}" Click="BtnSaveCustomSlider_Click" Tag="contrast" ToolTip="Save current value (right-click a saved value to remove)"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Black Equalize (0x2E) & Sharpness (0x87) -->
+                        <Grid x:Name="GridBlackEqSharpness">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="CardBlackEq" Tag="blackeq" Grid.Column="0" Style="{StaticResource CardPanel}" Margin="0,0,6,12">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Black Equalize" Style="{StaticResource ItemTitle}" />
+                                        <TextBlock Grid.Column="1" x:Name="TxtBlackEqVal" Text="50" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                    </Grid>
+                                    <Slider x:Name="SliderBlackEq" Minimum="0" Maximum="100" Value="50" SmallChange="5" LargeChange="10"
+                                            Margin="0,4,0,6" ValueChanged="SliderBlackEq_ValueChanged" />
+                                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,4">
+                                        <Button Content="0" Style="{StaticResource QuickButton}" Click="BtnQuickBlackEq_Click" Tag="0"/>
+                                        <Button Content="50" Style="{StaticResource QuickButton}" Click="BtnQuickBlackEq_Click" Tag="50"/>
+                                        <Button Content="100" Style="{StaticResource QuickButton}" Click="BtnQuickBlackEq_Click" Tag="100"/>
+                                        <StackPanel x:Name="CustomQuickBlackEq" Orientation="Horizontal"/>
+                                        <Button Content="+ Save" Style="{StaticResource QuickButton}" Click="BtnSaveCustomSlider_Click" Tag="blackeq" ToolTip="Save current value (right-click a saved value to remove)"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Enhances dark shadow visibility in games." Style="{StaticResource SubLabel}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="CardSharpness" Tag="sharpness" Grid.Column="1" Style="{StaticResource CardPanel}" Margin="6,0,0,12">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Sharpness" Style="{StaticResource ItemTitle}" />
+                                        <TextBlock Grid.Column="1" x:Name="TxtSharpnessVal" Text="50%" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                    </Grid>
+                                    <Slider x:Name="SliderSharpness" Minimum="0" Maximum="10" Value="5" SmallChange="1" LargeChange="1"
+                                            Margin="0,4,0,6" ValueChanged="SliderSharpness_ValueChanged" />
+                                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,4">
+                                        <Button Content="0%" Style="{StaticResource QuickButton}" Click="BtnQuickSharpness_Click" Tag="0"/>
+                                        <Button Content="50%" Style="{StaticResource QuickButton}" Click="BtnQuickSharpness_Click" Tag="5"/>
+                                        <Button Content="100%" Style="{StaticResource QuickButton}" Click="BtnQuickSharpness_Click" Tag="10"/>
+                                        <StackPanel x:Name="CustomQuickSharpness" Orientation="Horizontal"/>
+                                        <Button Content="+ Save" Style="{StaticResource QuickButton}" Click="BtnSaveCustomSlider_Click" Tag="sharpness" ToolTip="Save current value (right-click a saved value to remove)"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Edge enhancement filter (0-100%)." Style="{StaticResource SubLabel}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Preset (0xDC) -->
+                        <Border x:Name="CardPreset" Tag="preset" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Preset Mode" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbPresetStd" GroupName="Preset" Content="Standard" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbPresetMovie" GroupName="Preset" Content="Movie" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbPresetReader" GroupName="Preset" Content="Reader" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbPresetRts" GroupName="Preset" Content="RTS" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="4"/>
+                                    <RadioButton x:Name="RbPresetFps1" GroupName="Preset" Content="FPS 1" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="5"/>
+                                    <RadioButton x:Name="RbPresetFps2" GroupName="Preset" Content="FPS 2" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="6"/>
+                                    <RadioButton x:Name="RbPresetPlayer1" GroupName="Preset" Content="Player 1" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="7"/>
+                                    <RadioButton x:Name="RbPresetPlayer2" GroupName="Preset" Content="Player 2" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="8"/>
+                                    <RadioButton x:Name="RbPresetPlayer3" GroupName="Preset" Content="Player 3" Style="{StaticResource SegmentButton}" Click="RbPreset_Click" Tag="9"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Aspect Ratio (0xDB) & Professional Modes (0xF1) -->
+                        <Grid x:Name="GridAspectProf">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="CardAspect" Tag="aspect" Grid.Column="0" Style="{StaticResource CardPanel}" Margin="0,0,6,12">
+                                <StackPanel>
+                                    <TextBlock Text="Aspect Ratio" Style="{StaticResource ItemTitle}" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <RadioButton x:Name="RbAspFull" GroupName="AspectRatio" Content="Full" Style="{StaticResource SegmentButton}" Click="RbAspect_Click" Tag="0"/>
+                                        <RadioButton x:Name="RbAsp169" GroupName="AspectRatio" Content="16:9" Style="{StaticResource SegmentButton}" Click="RbAspect_Click" Tag="1"/>
+                                        <RadioButton x:Name="RbAsp43" GroupName="AspectRatio" Content="4:3" Style="{StaticResource SegmentButton}" Click="RbAspect_Click" Tag="2"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="CardProfMode" Tag="profmode" Grid.Column="1" Style="{StaticResource CardPanel}" Margin="6,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="Professional Modes" Style="{StaticResource ItemTitle}" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <RadioButton x:Name="RbProfNative" GroupName="ProfMode" Content="Native" Style="{StaticResource SegmentButton}" Click="RbProfMode_Click" Tag="0"/>
+                                        <RadioButton x:Name="RbProfSrgb" GroupName="ProfMode" Content="sRGB" Style="{StaticResource SegmentButton}" Click="RbProfMode_Click" Tag="1"/>
+                                        <RadioButton x:Name="RbProfP3" GroupName="ProfMode" Content="DCI-P3" Style="{StaticResource SegmentButton}" Click="RbProfMode_Click" Tag="2"/>
+                                        <RadioButton x:Name="RbProfAdobe" GroupName="ProfMode" Content="Adobe RGB" Style="{StaticResource SegmentButton}" Click="RbProfMode_Click" Tag="3"/>
+                                        <RadioButton x:Name="RbProfBt2020" GroupName="ProfMode" Content="BT.2020" Style="{StaticResource SegmentButton}" Click="RbProfMode_Click" Tag="4"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 2: COLOR                           -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelColor">
+                        <Border x:Name="BannerColor" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="COLOR" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Color Temperature (0x14) -->
+                        <Border x:Name="CardColorTemp" Tag="colortemp" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Color Temperature" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbTempPreset" GroupName="ColorTemp" Content="Preset" Style="{StaticResource SegmentButton}" Click="RbColorTemp_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbTempNormal" GroupName="ColorTemp" Content="Normal" Style="{StaticResource SegmentButton}" Click="RbColorTemp_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbTempWarm" GroupName="ColorTemp" Content="Warm" Style="{StaticResource SegmentButton}" Click="RbColorTemp_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbTempCool" GroupName="ColorTemp" Content="Cool" Style="{StaticResource SegmentButton}" Click="RbColorTemp_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbTempUser" GroupName="ColorTemp" Content="User" Style="{StaticResource SegmentButton}" Click="RbColorTemp_Click" Tag="4"/>
+                                </WrapPanel>
+
+                                <!-- User RGB adjustment panel (visible when User is selected) -->
+                                <Border x:Name="PanelUserRgb" Background="#181B26" BorderBrush="#252A3D" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,6,0,0" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock Text="User RGB Custom Adjustment (0-100)" FontSize="{StaticResource FontBody}" FontWeight="SemiBold" Foreground="{StaticResource AccentKtcPink}" Margin="0,0,0,8" />
+                                        
+                                        <!-- Red -->
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Red" Foreground="#FF6B6B" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <Slider Grid.Column="1" x:Name="SliderUserRed" Minimum="0" Maximum="100" Value="50" Margin="6,0" ValueChanged="SliderUserRed_ValueChanged"/>
+                                            <TextBlock Grid.Column="2" x:Name="TxtUserRedVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <!-- Green -->
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Green" Foreground="#51CF66" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <Slider Grid.Column="1" x:Name="SliderUserGreen" Minimum="0" Maximum="100" Value="50" Margin="6,0" ValueChanged="SliderUserGreen_ValueChanged"/>
+                                            <TextBlock Grid.Column="2" x:Name="TxtUserGreenVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <!-- Blue -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Blue" Foreground="#4DABF7" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <Slider Grid.Column="1" x:Name="SliderUserBlue" Minimum="0" Maximum="100" Value="50" Margin="6,0" ValueChanged="SliderUserBlue_ValueChanged"/>
+                                            <TextBlock Grid.Column="2" x:Name="TxtUserBlueVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Button Content="Reset User RGB (50)" Style="{StaticResource QuickButton}" HorizontalAlignment="Right" Click="BtnResetUserRgb_Click" Padding="10,4"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Native Mode locked settings notice -->
+                        <Border x:Name="BorderNativeNotice" Background="#261E14" BorderBrush="#E5A93C" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,12" Visibility="Collapsed">
+                            <TextBlock Text="⚠️ Gamma, 6-Axis Hue, 6-Axis Saturation, and Low Blue Light are disabled because the monitor is currently in a Professional Color Space mode (sRGB / DCI-P3 / Adobe RGB / BT.2020). Set Professional Modes to 'Native' in the Display tab to unlock these settings." Foreground="#FFD166" FontSize="{StaticResource FontCaption}" TextWrapping="Wrap"/>
+                        </Border>
+
+                        <!-- Container for settings accessible only in Native mode -->
+                        <StackPanel x:Name="ContainerNativeColor">
+                            <!-- Gamma (0x72) -->
+                            <Border x:Name="CardGamma" Tag="gamma" Style="{StaticResource CardPanel}">
+                                <StackPanel>
+                                    <TextBlock Text="Gamma" Style="{StaticResource ItemTitle}" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <RadioButton x:Name="RbGammaOff" GroupName="Gamma" Content="Off" Style="{StaticResource SegmentButton}" Click="RbGamma_Click" Tag="0"/>
+                                        <RadioButton x:Name="RbGamma18" GroupName="Gamma" Content="1.8" Style="{StaticResource SegmentButton}" Click="RbGamma_Click" Tag="1"/>
+                                        <RadioButton x:Name="RbGamma20" GroupName="Gamma" Content="2.0" Style="{StaticResource SegmentButton}" Click="RbGamma_Click" Tag="2"/>
+                                        <RadioButton x:Name="RbGamma22" GroupName="Gamma" Content="2.2" Style="{StaticResource SegmentButton}" Click="RbGamma_Click" Tag="3"/>
+                                        <RadioButton x:Name="RbGamma24" GroupName="Gamma" Content="2.4" Style="{StaticResource SegmentButton}" Click="RbGamma_Click" Tag="4"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Hue 6-Axis (0x9B - 0xA0) -->
+                            <Border x:Name="CardHue" Tag="hue" Style="{StaticResource CardPanel}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Hue (6-Axis Color Tone)" Style="{StaticResource ItemTitle}" />
+                                        <Button Grid.Column="1" Content="Reset Hue (50)" Style="{StaticResource QuickButton}" Click="BtnResetHue_Click" Padding="8,2"/>
+                                    </Grid>
+                                    
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left 3 channels: Red, Green, Blue -->
+                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Red" Foreground="#FF6B6B" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueRed" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="red"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueRedVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Green" Foreground="#51CF66" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueGreen" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="green"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueGreenVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Blue" Foreground="#4DABF7" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueBlue" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="blue"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueBlueVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Right 3 channels: Cyan, Magenta, Yellow -->
+                                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Cyan" Foreground="#22B8CF" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueCyan" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="cyan"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueCyanVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Magenta" Foreground="#CC5DE8" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueMagenta" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="magenta"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueMagentaVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Yellow" Foreground="#FCC419" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderHueYellow" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderHue_ValueChanged" Tag="yellow"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtHueYellowVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Saturation 6-Axis (0x59 - 0x5E) -->
+                            <Border x:Name="CardSat" Tag="sat" Style="{StaticResource CardPanel}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Saturation (6-Axis Color Purity)" Style="{StaticResource ItemTitle}" />
+                                        <Button Grid.Column="1" Content="Reset Saturation (50)" Style="{StaticResource QuickButton}" Click="BtnResetSat_Click" Padding="8,2"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,2,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left 3 channels: Red, Green, Blue -->
+                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Red" Foreground="#FF6B6B" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatRed" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="red"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatRedVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Green" Foreground="#51CF66" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatGreen" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="green"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatGreenVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Blue" Foreground="#4DABF7" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatBlue" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="blue"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatBlueVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Right 3 channels: Cyan, Magenta, Yellow -->
+                                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Cyan" Foreground="#22B8CF" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatCyan" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="cyan"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatCyanVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Magenta" Foreground="#CC5DE8" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatMagenta" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="magenta"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatMagentaVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Yellow" Foreground="#FCC419" VerticalAlignment="Center" FontSize="{StaticResource FontCaption}"/>
+                                                <Slider Grid.Column="1" x:Name="SliderSatYellow" Minimum="0" Maximum="100" Value="50" ValueChanged="SliderSat_ValueChanged" Tag="yellow"/>
+                                                <TextBlock Grid.Column="2" x:Name="TxtSatYellowVal" Text="50" HorizontalAlignment="Right" Foreground="#FFFFFF" FontSize="{StaticResource FontCaption}" FontWeight="Bold" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Low Blue Light (0xFB) -->
+                            <Border x:Name="CardLowBlue" Tag="lowblue" Style="{StaticResource CardPanel}">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Low Blue Light" Style="{StaticResource ItemTitle}" />
+                                        <TextBlock Grid.Column="1" x:Name="TxtLowBlueVal" Text="0%" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                    </Grid>
+                                    <WrapPanel Orientation="Horizontal" Margin="0,6,0,2">
+                                        <RadioButton x:Name="RbLowBlue0" GroupName="LowBlue" Content="Off (0)" Style="{StaticResource SegmentButton}" Click="RbLowBlue_Click" Tag="0"/>
+                                        <RadioButton x:Name="RbLowBlue25" GroupName="LowBlue" Content="25%" Style="{StaticResource SegmentButton}" Click="RbLowBlue_Click" Tag="25"/>
+                                        <RadioButton x:Name="RbLowBlue50" GroupName="LowBlue" Content="50%" Style="{StaticResource SegmentButton}" Click="RbLowBlue_Click" Tag="50"/>
+                                        <RadioButton x:Name="RbLowBlue75" GroupName="LowBlue" Content="75%" Style="{StaticResource SegmentButton}" Click="RbLowBlue_Click" Tag="75"/>
+                                        <RadioButton x:Name="RbLowBlue100" GroupName="LowBlue" Content="100%" Style="{StaticResource SegmentButton}" Click="RbLowBlue_Click" Tag="100"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Hardware blue light emission reduction in 25% steps." Style="{StaticResource SubLabel}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Color Range (0xF5) -->
+                        <Border x:Name="CardColorRange" Tag="colorrange" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Color Range" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbCrAuto" GroupName="ColorRange" Content="Auto" Style="{StaticResource SegmentButton}" Click="RbColorRange_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbCrFull" GroupName="ColorRange" Content="Full Range" Style="{StaticResource SegmentButton}" Click="RbColorRange_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbCrLimit" GroupName="ColorRange" Content="Limited Range" Style="{StaticResource SegmentButton}" Click="RbColorRange_Click" Tag="2"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 3: GAMING SETUP                    -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelGaming">
+                        <Border x:Name="BannerGaming" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="GAMING SETUP" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Adaptive-Sync (0xCF) -->
+                        <Border x:Name="CardSync" Tag="sync" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Adaptive-Sync (FreeSync / G-Sync)" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbSyncOff" GroupName="AdaptiveSync" Content="Off" Style="{StaticResource SegmentButton}" Click="RbAdaptiveSync_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbSyncOn" GroupName="AdaptiveSync" Content="On" Style="{StaticResource SegmentButton}" Click="RbAdaptiveSync_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="Variable refresh rate synchronization to eliminate screen tearing." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Overdrive (0xE0) -->
+                        <Border x:Name="CardOverdrive" Tag="overdrive" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Overdrive" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbOdOff" GroupName="Overdrive" Content="Off" Style="{StaticResource SegmentButton}" Click="RbOverdrive_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbOdStd" GroupName="Overdrive" Content="Standard" Style="{StaticResource SegmentButton}" Click="RbOverdrive_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbOdAdv" GroupName="Overdrive" Content="Advanced" Style="{StaticResource SegmentButton}" Click="RbOverdrive_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbOdUltra" GroupName="Overdrive" Content="Ultra Fast" Style="{StaticResource SegmentButton}" Click="RbOverdrive_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbOdDynamic" GroupName="Overdrive" Content="Dynamic Overdrive" Style="{StaticResource SegmentButton}" Click="RbOverdrive_Click" Tag="4"/>
+                                </WrapPanel>
+                                <TextBlock Text="LCD response time overdrive. Advanced is recommended for 160Hz/320Hz without overshoot." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Game Assist -->
+                        <Border x:Name="CardGameAssist" Tag="gameassist" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Game Assist" Style="{StaticResource ItemTitle}" />
+
+                                <!-- Timer (0xAF) -->
+                                <TextBlock Text="Timer" FontSize="{StaticResource FontBody}" FontWeight="SemiBold" Foreground="#8F96A8" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton x:Name="RbTimerOff" GroupName="GameTimer" Content="Off" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbTimer15" GroupName="GameTimer" Content="15:00" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbTimer30" GroupName="GameTimer" Content="30:00" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbTimer45" GroupName="GameTimer" Content="45:00" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbTimer60" GroupName="GameTimer" Content="60:00" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="4"/>
+                                    <RadioButton x:Name="RbTimer90" GroupName="GameTimer" Content="90:00" Style="{StaticResource SegmentButton}" Click="RbTimer_Click" Tag="5"/>
+                                </WrapPanel>
+
+                                <!-- Crosshair (0xD8) — Crisp colored vector icons matching physical OSD 1:1 -->
+                                <TextBlock Text="Crosshair" FontSize="{StaticResource FontBody}" FontWeight="SemiBold" Foreground="#8F96A8" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton x:Name="RbCrossOff" GroupName="Crosshair" Content="Off" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbCross1" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="1" MinWidth="42" ToolTip="Red Dot">
+                                        <Path Data="M7,3 L11,7 L7,11 L3,7 Z" Width="14" Height="14" Fill="#FF0000" Stretch="None"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross2" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="2" MinWidth="42" ToolTip="Red Cross">
+                                        <Path Data="M7,1 L7,5 M7,9 L7,13 M1,7 L5,7 M9,7 L13,7" Width="14" Height="14" Stroke="#FF0000" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross3" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="3" MinWidth="42" ToolTip="Yellow Dot">
+                                        <Path Data="M7,3 L11,7 L7,11 L3,7 Z" Width="14" Height="14" Fill="#FFD60A" Stretch="None"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross4" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="4" MinWidth="42" ToolTip="Yellow Cross">
+                                        <Path Data="M7,1 L7,5 M7,9 L7,13 M1,7 L5,7 M9,7 L13,7" Width="14" Height="14" Stroke="#FFD60A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross5" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="5" MinWidth="42" ToolTip="Cyan Dot">
+                                        <Path Data="M7,3 L11,7 L7,11 L3,7 Z" Width="14" Height="14" Fill="#00E5FF" Stretch="None"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross6" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="6" MinWidth="42" ToolTip="Cyan Cross">
+                                        <Path Data="M7,1 L7,5 M7,9 L7,13 M1,7 L5,7 M9,7 L13,7" Width="14" Height="14" Stroke="#00E5FF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross7" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="7" MinWidth="42" ToolTip="Green Dot">
+                                        <Path Data="M7,3 L11,7 L7,11 L3,7 Z" Width="14" Height="14" Fill="#34C759" Stretch="None"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross8" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="8" MinWidth="42" ToolTip="Green Cross">
+                                        <Path Data="M7,1 L7,5 M7,9 L7,13 M1,7 L5,7 M9,7 L13,7" Width="14" Height="14" Stroke="#34C759" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross9" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="9" MinWidth="42" ToolTip="Purple Dot">
+                                        <Path Data="M7,3 L11,7 L7,11 L3,7 Z" Width="14" Height="14" Fill="#A855F7" Stretch="None"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="RbCross10" GroupName="Crosshair" Style="{StaticResource SegmentButton}" Click="RbCrosshair_Click" Tag="10" MinWidth="42" ToolTip="Purple Cross">
+                                        <Path Data="M7,1 L7,5 M7,9 L7,13 M1,7 L5,7 M9,7 L13,7" Width="14" Height="14" Stroke="#A855F7" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </RadioButton>
+                                </WrapPanel>
+
+                                <!-- FPS Counter (0xE4) -->
+                                <TextBlock Text="FPS Counter" FontSize="{StaticResource FontBody}" FontWeight="SemiBold" Foreground="#8F96A8" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton x:Name="RbFpsOff" GroupName="FpsDisplay" Content="Off" Style="{StaticResource SegmentButton}" Click="RbFpsDisplay_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbFpsOn" GroupName="FpsDisplay" Content="On" Style="{StaticResource SegmentButton}" Click="RbFpsDisplay_Click" Tag="1"/>
+                                </WrapPanel>
+
+                                <!-- AI Crosshair (OSD Only) -->
+                                <Grid Margin="0,4,0,2">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="AI Crosshair" FontSize="{StaticResource FontBody}" FontWeight="SemiBold" Foreground="#8F96A8"/>
+                                        <TextBlock Text="Auto-inverting reticle (requires static Crosshair On). Regulated only in physical monitor OSD." Style="{StaticResource SubLabel}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
+                                        <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock Text="On-screen hardware overlays: countdown timer, targeting reticle (10 styles), and refresh rate counter." Style="{StaticResource SubLabel}" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Low Input Lag (0xE2) -->
+                        <Border x:Name="CardLag" Tag="lag" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Low Input Lag" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbLagOff" GroupName="LowInputLag" Content="Off" Style="{StaticResource SegmentButton}" Click="RbLowInputLag_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbLagOn" GroupName="LowInputLag" Content="On" Style="{StaticResource SegmentButton}" Click="RbLowInputLag_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="Bypasses image buffering to minimize display latency for competitive gaming." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Dynamic Clarity / DAC (0xE1) -->
+                        <Border x:Name="CardDac" Tag="dac" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="DAC (Dynamic Clarity)" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbDacOff" GroupName="Dac" Content="Off" Style="{StaticResource SegmentButton}" Click="RbDac_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbDacPlus" GroupName="Dac" Content="DAC+" Style="{StaticResource SegmentButton}" Click="RbDac_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbDacPro" GroupName="Dac" Content="DAC Pro" Style="{StaticResource SegmentButton}" Click="RbDac_Click" Tag="2"/>
+                                </WrapPanel>
+                                <TextBlock Text="Backlight strobing (MPRT blur reduction). Requires ≥100Hz refresh rate. Incompatible with FreeSync/HDR." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 4: ADVANCED SETTINGS               -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelAdvanced">
+                        <Border x:Name="BannerAdvanced" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="ADVANCED SETTINGS" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- HDR Mode (0xE9) -->
+                        <Border x:Name="CardHdr" Tag="hdr" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="HDR" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbHdrOff" GroupName="Hdr" Content="Off" Style="{StaticResource SegmentButton}" Click="RbHdr_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbHdrDisplay" GroupName="Hdr" Content="Display HDR" Style="{StaticResource SegmentButton}" Click="RbHdr_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbHdrGame" GroupName="Hdr" Content="HDR Game" Style="{StaticResource SegmentButton}" Click="RbHdr_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbHdrCinema" GroupName="Hdr" Content="HDR Cinema" Style="{StaticResource SegmentButton}" Click="RbHdr_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbHdr600" GroupName="Hdr" Content="HDR 600" Style="{StaticResource SegmentButton}" Click="RbHdr_Click" Tag="4"/>
+                                </WrapPanel>
+                                <TextBlock Text="High Dynamic Range hardware profile." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- RGB Light (0xD1) -->
+                        <Border x:Name="CardRgb" Tag="rgb" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="RGB Light" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbRgbOff" GroupName="RgbLight" Content="Off" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbRgbBreath" GroupName="RgbLight" Content="Breathing" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbRgbRed" GroupName="RgbLight" Content="Red" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbRgbGreen" GroupName="RgbLight" Content="Green" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbRgbBlue" GroupName="RgbLight" Content="Blue" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="4"/>
+                                    <RadioButton x:Name="RbRgbYellow" GroupName="RgbLight" Content="Yellow" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="5"/>
+                                    <RadioButton x:Name="RbRgbMagenta" GroupName="RgbLight" Content="Magenta" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="6"/>
+                                    <RadioButton x:Name="RbRgbCyan" GroupName="RgbLight" Content="Cyan" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="7"/>
+                                    <RadioButton x:Name="RbRgbWhite" GroupName="RgbLight" Content="White" Style="{StaticResource SegmentButton}" Click="RbRgbLight_Click" Tag="8"/>
+                                </WrapPanel>
+                                <TextBlock Text="Rear ambient lighting effect and color." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Local Dimming (0xF4) + Halo Control (OSD Only) -->
+                        <Border x:Name="CardLocalDimming" Tag="localdimming" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Local Dimming (Mini-LED)" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbLdOff" GroupName="LocalDimming" Content="Off" Style="{StaticResource SegmentButton}" Click="RbLocalDimming_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbLdAuto" GroupName="LocalDimming" Content="Auto" Style="{StaticResource SegmentButton}" Click="RbLocalDimming_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbLdLow" GroupName="LocalDimming" Content="Low" Style="{StaticResource SegmentButton}" Click="RbLocalDimming_Click" Tag="4"/>
+                                    <RadioButton x:Name="RbLdStd" GroupName="LocalDimming" Content="Standard" Style="{StaticResource SegmentButton}" Click="RbLocalDimming_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbLdHigh" GroupName="LocalDimming" Content="High" Style="{StaticResource SegmentButton}" Click="RbLocalDimming_Click" Tag="3"/>
+                                </WrapPanel>
+                                <Grid Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Halo Control (0–100, active in Low / Standard / High) — regulated only in physical OSD." Style="{StaticResource SubLabel}" Margin="0"/>
+                                    <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- KVM (0xD9) -->
+                        <Border x:Name="CardKvm" Tag="kvm" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="KVM" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbKvmOff" GroupName="Kvm" Content="Off" Style="{StaticResource SegmentButton}" Click="RbKvm_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbKvmAuto" GroupName="Kvm" Content="Auto" Style="{StaticResource SegmentButton}" Click="RbKvm_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbKvmUsbB" GroupName="Kvm" Content="USB UP" Style="{StaticResource SegmentButton}" Click="RbKvm_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbKvmUsbC" GroupName="Kvm" Content="Type-C USB 2.0" Style="{StaticResource SegmentButton}" Click="RbKvm_Click" Tag="3"/>
+                                </WrapPanel>
+                                <TextBlock Text="Routes connected USB peripherals between USB UP and Type-C upstream hosts." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- USB Sleep Power (OSD Only) -->
+                        <Border Style="{StaticResource CardPanel}" Opacity="0.72">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="USB Sleep Power" Style="{StaticResource ItemTitle}" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Not exposed over DDC/CI — regulated only in physical monitor OSD." Style="{StaticResource SubLabel}" Margin="0"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
+                                    <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- DDC/CI Status (Read-only indicator matching OSD position) -->
+                        <Border Style="{StaticResource CardPanel}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="DDC/CI" Style="{StaticResource ItemTitle}" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Must remain On for PC software control (toggle only in physical monitor OSD)." Style="{StaticResource SubLabel}" Margin="0"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Background="#17242C" BorderBrush="#2B4B57" BorderThickness="1" CornerRadius="4" Padding="10,4" VerticalAlignment="Center">
+                                    <TextBlock Text="On (Active)" FontSize="{StaticResource FontCaption}" FontWeight="SemiBold" Foreground="{StaticResource AccentTeal}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Dual-Mode (0xE5) -->
+                        <Border x:Name="CardDualMode" Tag="dualmode" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Dual-Mode" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbDm4K" GroupName="DualMode" Content="Off (4K @ 160Hz)" Style="{StaticResource SegmentButton}" Click="RbDualMode_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbDmFhd" GroupName="DualMode" Content="On (FHD @ 320Hz)" Style="{StaticResource SegmentButton}" Click="RbDualMode_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="⚡ Monitor will briefly reinitialize display modes (~4–5 seconds) when toggling." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Smart Uniformity (OSD Only) -->
+                        <Border Style="{StaticResource CardPanel}" Opacity="0.72">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Smart Uniformity" Style="{StaticResource ItemTitle}" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Not exposed over DDC/CI — regulated only in physical monitor OSD." Style="{StaticResource SubLabel}" Margin="0"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
+                                    <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- DCR (0xF3 — Hidden scaler feature, not in physical OSD) -->
+                        <Border x:Name="CardDcr" Tag="dcr" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="DCR (Dynamic Contrast — Hidden)" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbDcrOff" GroupName="Dcr" Content="Off" Style="{StaticResource SegmentButton}" Click="RbDcr_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbDcrOn" GroupName="Dcr" Content="On" Style="{StaticResource SegmentButton}" Click="RbDcr_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="Hidden scaler feature (absent in OSD): dynamically dims backlight below 0% and locks Brightness while On." Style="{StaticResource SubLabel}" Foreground="#FFB74D" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- DSC (Display Stream Compression) (0xDA) -->
+                        <Border x:Name="CardDsc" Tag="dsc" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="DSC (Display Stream Compression)" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbDscOff" GroupName="Dsc" Content="Off" Style="{StaticResource SegmentButton}" Click="RbDsc_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbDscOn" GroupName="Dsc" Content="On" Style="{StaticResource SegmentButton}" Click="RbDsc_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="Required for 4K 160Hz / FHD 320Hz over DP 1.4 (monitor will revert to On at max refresh rates)." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 5: INPUT SOURCE                    -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelInput">
+                        <Border x:Name="BannerInput" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="INPUT" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Input Selection (0x60 — Read-only; writing 0x60 crashes scaler firmware on M27P6S) -->
+                        <Border x:Name="CardInput" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Input" Style="{StaticResource ItemTitle}" Margin="0"/>
+                                    <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+                                        <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                    </Border>
+                                </Grid>
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbInputAuto" GroupName="InputSource" Content="Auto" Style="{StaticResource SegmentButton}" IsEnabled="False"/>
+                                    <RadioButton x:Name="RbInputHdmi1" GroupName="InputSource" Content="HDMI 1" Style="{StaticResource SegmentButton}" IsEnabled="False"/>
+                                    <RadioButton x:Name="RbInputHdmi2" GroupName="InputSource" Content="HDMI 2" Style="{StaticResource SegmentButton}" IsEnabled="False"/>
+                                    <RadioButton x:Name="RbInputDp" GroupName="InputSource" Content="DP" Style="{StaticResource SegmentButton}" IsEnabled="False"/>
+                                    <RadioButton x:Name="RbInputTypeC" GroupName="InputSource" Content="Type-C" Style="{StaticResource SegmentButton}" IsEnabled="False"/>
+                                </WrapPanel>
+                                <TextBlock Text="Disabled for safety: switching Input via DDC/CI can crash/reboot the monitor firmware. Please switch Input via the physical OSD." Style="{StaticResource SubLabel}" Foreground="#FFB74D" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 6: SYSTEM SET                      -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelSystem">
+                        <Border x:Name="BannerSystem" Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="SYSTEM SET" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Language (0xCB — EN/ZH writable via DDC/CI; other 9 languages read-only / OSD Only) -->
+                        <Border x:Name="CardLanguage" Tag="language" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Language" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbLangEn" GroupName="OsdLang" Content="English" Style="{StaticResource SegmentButton}" Click="RbOsdLanguage_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbLangZh" GroupName="OsdLang" Content="简体中文" Style="{StaticResource SegmentButton}" Click="RbOsdLanguage_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbLangPt" GroupName="OsdLang" Content="Português" Style="{StaticResource SegmentButton}" Click="RbOsdLanguage_Click" Tag="13"/>
+                                    <RadioButton x:Name="RbLangKo" GroupName="OsdLang" Content="한국인" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangJa" GroupName="OsdLang" Content="日本語" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangDe" GroupName="OsdLang" Content="German" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangFr" GroupName="OsdLang" Content="Français" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangIt" GroupName="OsdLang" Content="Italian" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangEs" GroupName="OsdLang" Content="Español" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangAr" GroupName="OsdLang" Content="العربية" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                    <RadioButton x:Name="RbLangTr" GroupName="OsdLang" Content="Türkçe" Style="{StaticResource SegmentButton}" IsEnabled="False" ToolTip="OSD Only — selectable in physical monitor OSD"/>
+                                </WrapPanel>
+                                <TextBlock Text="Grayed-out languages are regulated only in the physical monitor OSD (firmware DDC/CI writes English / 简体中文 / Português via 0x68)." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- OSD Setup (H Pos 0x90, V Pos 0xAD, Timeout 0x3F, Transparency 0xA7, Style 0xBE) -->
+                        <Border x:Name="CardOsdSetup" Tag="osdsetup" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="OSD Setup" Style="{StaticResource ItemTitle}" />
+
+                                <Grid Margin="0,2,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="H Position" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                            <TextBlock Grid.Column="1" x:Name="TxtOsdHPosVal" Text="50" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}"/>
+                                        </Grid>
+                                        <Slider x:Name="SliderOsdHPos" Minimum="0" Maximum="100" Value="50" Margin="0,4,0,0" ValueChanged="SliderOsdHPos_ValueChanged"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="V Position" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                            <TextBlock Grid.Column="1" x:Name="TxtOsdVPosVal" Text="50" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}"/>
+                                        </Grid>
+                                        <Slider x:Name="SliderOsdVPos" Minimum="0" Maximum="100" Value="50" Margin="0,4,0,0" ValueChanged="SliderOsdVPos_ValueChanged"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="OSD Timeout" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbOsdTime15" GroupName="OsdTimeout" Content="15s" Style="{StaticResource SegmentButton}" Click="RbOsdTimeout_Click" Tag="15"/>
+                                    <RadioButton x:Name="RbOsdTime30" GroupName="OsdTimeout" Content="30s" Style="{StaticResource SegmentButton}" Click="RbOsdTimeout_Click" Tag="30"/>
+                                    <RadioButton x:Name="RbOsdTime45" GroupName="OsdTimeout" Content="45s" Style="{StaticResource SegmentButton}" Click="RbOsdTimeout_Click" Tag="45"/>
+                                    <RadioButton x:Name="RbOsdTime60" GroupName="OsdTimeout" Content="60s" Style="{StaticResource SegmentButton}" Click="RbOsdTimeout_Click" Tag="60"/>
+                                </WrapPanel>
+
+                                <TextBlock Text="Transparency" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbOsdTrans0" GroupName="OsdTrans" Content="0%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbOsdTrans20" GroupName="OsdTrans" Content="20%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbOsdTrans40" GroupName="OsdTrans" Content="40%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbOsdTrans60" GroupName="OsdTrans" Content="60%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="3"/>
+                                    <RadioButton x:Name="RbOsdTrans80" GroupName="OsdTrans" Content="80%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="4"/>
+                                    <RadioButton x:Name="RbOsdTrans100" GroupName="OsdTrans" Content="100%" Style="{StaticResource SegmentButton}" Click="RbOsdTransparency_Click" Tag="5"/>
+                                </WrapPanel>
+
+                                <TextBlock Text="OSD Style" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,4,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbOsdStyleOrange" GroupName="OsdStyle" Content="Glow orange" Style="{StaticResource SegmentButton}" Click="RbOsdStyle_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbOsdStyleBlue" GroupName="OsdStyle" Content="Crystal blue" Style="{StaticResource SegmentButton}" Click="RbOsdStyle_Click" Tag="1"/>
+                                    <RadioButton x:Name="RbOsdStyleRed" GroupName="OsdStyle" Content="Begonia Red" Style="{StaticResource SegmentButton}" Click="RbOsdStyle_Click" Tag="2"/>
+                                    <RadioButton x:Name="RbOsdStyleGreen" GroupName="OsdStyle" Content="Cypress green" Style="{StaticResource SegmentButton}" Click="RbOsdStyle_Click" Tag="3"/>
+                                </WrapPanel>
+
+                                <!-- OSD Rotation (OSD Only) -->
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="OSD Rotation (0° / 90° / 270°)" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <TextBlock Text="Not exposed over DDC/CI — regulated only in physical monitor OSD." Style="{StaticResource SubLabel}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+                                        <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- LED Indicator (0xEA) -->
+                        <Border x:Name="CardLed" Tag="led" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="LED Indicator" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="RbLedOff" GroupName="LedIndicator" Content="Off" Style="{StaticResource SegmentButton}" Click="RbLed_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbLedOn" GroupName="LedIndicator" Content="On" Style="{StaticResource SegmentButton}" Click="RbLed_Click" Tag="1"/>
+                                </WrapPanel>
+                                <TextBlock Text="Front chin power status indicator light." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Audio Volume (0x63) & Mute (0x8D) -->
+                        <Border x:Name="CardAudio" Tag="audio" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Audio" Style="{StaticResource ItemTitle}" />
+                                <TextBlock Text="Mute" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,2,0,4"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton x:Name="RbAudioUnmute" GroupName="AudioMute" Content="Off" Style="{StaticResource SegmentButton}" Click="RbAudioMute_Click" Tag="0"/>
+                                    <RadioButton x:Name="RbAudioMute" GroupName="AudioMute" Content="On" Style="{StaticResource SegmentButton}" Click="RbAudioMute_Click" Tag="1"/>
+                                </WrapPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Volume" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtVolumeVal" Text="50%" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
+                                </Grid>
+                                <Slider x:Name="SliderVolume" Minimum="0" Maximum="100" Value="50" SmallChange="1" LargeChange="10"
+                                        Margin="0,4,0,8" ValueChanged="SliderVolume_ValueChanged" />
+                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="0%" Style="{StaticResource QuickButton}" Click="BtnQuickVolume_Click" Tag="0"/>
+                                    <Button Content="50%" Style="{StaticResource QuickButton}" Click="BtnQuickVolume_Click" Tag="50"/>
+                                    <Button Content="100%" Style="{StaticResource QuickButton}" Click="BtnQuickVolume_Click" Tag="100"/>
+                                    <StackPanel x:Name="CustomQuickVolume" Orientation="Horizontal"/>
+                                    <Button Content="+ Save" Style="{StaticResource QuickButton}" Click="BtnSaveCustomSlider_Click" Tag="volume" ToolTip="Save current value (right-click a saved value to remove)"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Hot Key (OSD Only) -->
+                        <Border Style="{StaticResource CardPanel}" Opacity="0.72">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Hot Key (Left / Right / Down)" Style="{StaticResource ItemTitle}" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Joystick shortcut assignment — regulated only in physical monitor OSD." Style="{StaticResource SubLabel}" Margin="0"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Background="#1D2030" BorderBrush="#353A50" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
+                                    <TextBlock Text="OSD Only" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Power Control (0xD6) -->
+                        <Border x:Name="CardPower" Tag="power" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Power Control" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Content="Standby / Sleep" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FFFFFF" Click="BtnPowerStandby_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Turn Monitor Off" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FF6B6B" Click="BtnPowerOff_Click"/>
+                                </WrapPanel>
+                                <TextBlock Text="Puts the KTC monitor into DPMS Standby (wakes on mouse/keyboard) or powers it Off (wake via monitor button)." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Monitor Hardware Telemetry (0xC0, 0x22, 0x32, 0xAE, 0xAC) -->
+                        <Border x:Name="CardMonitorInfo" Tag="monitorinfo" Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Monitor Telemetry" Style="{StaticResource ItemTitle}" />
+                                <Grid Margin="0,2,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock x:Name="TxtUsageTime" Text="Usage Time: —" FontSize="{StaticResource FontBody}" Foreground="#D8DEE9" Margin="0,2"/>
+                                        <TextBlock x:Name="TxtHwResolution" Text="Scaler Resolution: —" FontSize="{StaticResource FontBody}" Foreground="#D8DEE9" Margin="0,2"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock x:Name="TxtVerticalFreq" Text="Vertical Refresh: —" FontSize="{StaticResource FontBody}" Foreground="{StaticResource AccentTeal}" Margin="0,2"/>
+                                        <TextBlock x:Name="TxtHorizontalFreq" Text="Horizontal Freq: —" FontSize="{StaticResource FontBody}" Foreground="#D8DEE9" Margin="0,2"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="Live read-only telemetry queried directly from the KTC scaler (0xC0 / 0x22 / 0x32 / 0xAE / 0xAC)." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Resets (0x05, 0x08, 0x04) -->
+                        <Border Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Reset" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Content="Reset Brightness &amp; Contrast" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FFFFFF" Click="BtnResetBrightContrast_Click" Margin="0,0,8,4"/>
+                                    <Button Content="Reset Color" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FFFFFF" Click="BtnResetColor_Click" Margin="0,0,8,4"/>
+                                    <Button Content="Factory Reset (Untested)" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FF6B6B" Click="BtnFactoryReset_Click" Margin="0,0,0,4"/>
+                                </WrapPanel>
+                                <TextBlock Text="All reset actions ask for confirmation before sending commands to the monitor." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    </StackPanel> <!-- End MonitorSettingsContainer -->
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 7: CUSTOM PRESETS                  -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelPresets" Visibility="Collapsed">
+                        <Border Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="CUSTOM PRESETS" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Action Bar -->
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Button Content="+ New Preset" Style="{StaticResource AccentButton}" Click="BtnNewPreset_Click" Margin="0,0,8,0"/>
+                            <Button Content="Capture From Current Monitor State" Style="{StaticResource QuickButton}" Padding="12,6" FontSize="{StaticResource FontBody}" Foreground="#FFFFFF" Click="BtnCapturePreset_Click"/>
+                        </StackPanel>
+
+                        <!-- Dynamic list of user presets -->
+                        <StackPanel x:Name="PanelPresetsList"/>
+
+                        <!-- Inline Preset Editor -->
+                        <Border x:Name="BorderPresetEditor" Style="{StaticResource CardPanel}" Visibility="Collapsed" BorderBrush="{StaticResource AccentKtcPink}">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtPresetEditorTitle" Text="Edit Preset" FontSize="{StaticResource FontTitle}" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
+
+                                <TextBlock Text="Preset Name" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" Margin="0,0,0,3"/>
+                                <TextBox x:Name="TxtPresetName" Style="{StaticResource DarkTextBox}" Margin="0,0,0,12"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Left Column -->
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Dual-Mode" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetDualMode" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="4K @ 160Hz" Tag="0"/>
+                                            <ComboBoxItem Content="FHD @ 320Hz" Tag="1"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Brightness (0–100, leave empty to keep)" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <TextBox x:Name="TxtPresetBrightness" Style="{StaticResource DarkTextBox}" Margin="0,2,0,8"/>
+
+                                        <TextBlock Text="Contrast (0–100, leave empty to keep)" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <TextBox x:Name="TxtPresetContrast" Style="{StaticResource DarkTextBox}" Margin="0,2,0,8"/>
+
+                                        <TextBlock Text="Dynamic Clarity (DAC)" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetDac" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="DAC+" Tag="1"/>
+                                            <ComboBoxItem Content="DAC Pro" Tag="2"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Overdrive" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetOverdrive" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="Standard" Tag="1"/>
+                                            <ComboBoxItem Content="Advanced" Tag="2"/>
+                                            <ComboBoxItem Content="Ultra Fast" Tag="3"/>
+                                            <ComboBoxItem Content="Dynamic Overdrive" Tag="4"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Local Dimming" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetLocalDimming" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="Auto" Tag="1"/>
+                                            <ComboBoxItem Content="Low" Tag="4"/>
+                                            <ComboBoxItem Content="Standard" Tag="2"/>
+                                            <ComboBoxItem Content="High" Tag="3"/>
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <!-- Right Column -->
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Adaptive-Sync" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetSync" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="On" Tag="1"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Low Input Lag" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetLag" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="On" Tag="1"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="HDR" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetHdr" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off" Tag="0"/>
+                                            <ComboBoxItem Content="Display HDR" Tag="1"/>
+                                            <ComboBoxItem Content="HDR Game" Tag="2"/>
+                                            <ComboBoxItem Content="HDR Cinema" Tag="3"/>
+                                            <ComboBoxItem Content="HDR 600" Tag="4"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Professional Mode" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetProfMode" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Native" Tag="0"/>
+                                            <ComboBoxItem Content="sRGB" Tag="1"/>
+                                            <ComboBoxItem Content="DCI-P3" Tag="2"/>
+                                            <ComboBoxItem Content="Adobe RGB" Tag="3"/>
+                                            <ComboBoxItem Content="BT.2020" Tag="4"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Color Temperature" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetColorTemp" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Preset" Tag="0"/>
+                                            <ComboBoxItem Content="Normal" Tag="1"/>
+                                            <ComboBoxItem Content="Warm" Tag="2"/>
+                                            <ComboBoxItem Content="Cool" Tag="3"/>
+                                            <ComboBoxItem Content="User" Tag="4"/>
+                                        </ComboBox>
+
+                                        <TextBlock Text="Low Blue Light" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}"/>
+                                        <ComboBox x:Name="CmbPresetLowBlue" Style="{StaticResource DarkComboBox}">
+                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
+                                            <ComboBoxItem Content="Off (0%)" Tag="0"/>
+                                            <ComboBoxItem Content="25%" Tag="25"/>
+                                            <ComboBoxItem Content="50%" Tag="50"/>
+                                            <ComboBoxItem Content="75%" Tag="75"/>
+                                            <ComboBoxItem Content="100%" Tag="100"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <Button Content="Cancel" Style="{StaticResource QuickButton}" Padding="14,6" FontSize="{StaticResource FontBody}" Click="BtnCancelPresetEditor_Click" Margin="0,0,8,0"/>
+                                    <Button Content="Save Preset" Style="{StaticResource AccentButton}" Click="BtnSavePresetEditor_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- SECTION 8: APP SETTINGS (Always Responsive)-->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="PanelAppSettings" Visibility="Collapsed">
+                        <Border Style="{StaticResource CategoryBanner}">
+                            <TextBlock Text="APP SETTINGS" Style="{StaticResource CategoryHeader}" />
+                        </Border>
+
+                        <!-- Behavior & Performance -->
+                        <Border Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Loading &amp; Queue Behavior" Style="{StaticResource ItemTitle}" />
+                                <CheckBox x:Name="ChkLockWhileLoading" Content="Lock and gray out monitor controls while reading settings"
+                                          Style="{StaticResource SettingCheckBox}" IsChecked="True" Click="AppSetting_Changed"/>
+                                <TextBlock Text="When disabled, controls remain clickable during loading and your clicks are queued cleanly to DDC/CI."
+                                           Style="{StaticResource SubLabel}" Margin="25,0,0,10" />
+
+                                <CheckBox x:Name="ChkLazyLoad" Content="Fast lazy loading (read only the active category on demand)"
+                                          Style="{StaticResource SettingCheckBox}" IsChecked="True" Click="AppSetting_Changed"/>
+                                <TextBlock Text="Significantly speeds up startup (~0.5s on Favorites) and Dual-Mode recovery. Other categories load the first time you open them."
+                                           Style="{StaticResource SubLabel}" Margin="25,0,0,10" />
+
+                                <CheckBox x:Name="ChkShowPresetsInFavorites" Content="Show Quick Presets bar in Favorites tab"
+                                          Style="{StaticResource SettingCheckBox}" IsChecked="True" Click="AppSetting_Changed"/>
+                                <TextBlock Text="Uncheck to hide the Quick Presets strip from Favorites (Presets remain available in their own sidebar tab)."
+                                           Style="{StaticResource SubLabel}" Margin="25,0,0,10" />
+
+                                <CheckBox x:Name="ChkHideWindowsModeInHeader" Content="Hide Windows display mode in top header badge"
+                                          Style="{StaticResource SettingCheckBox}" IsChecked="False" Click="AppSetting_Changed"/>
+                                <TextBlock Text="Shows both live hardware scaler mode and Windows mode by default; check to show only scaler mode."
+                                           Style="{StaticResource SubLabel}" Margin="25,0,0,10" />
+
+                                <CheckBox x:Name="ChkEnableLogging" Content="Enable diagnostic logging (gui.log)"
+                                          Style="{StaticResource SettingCheckBox}" IsChecked="False" Click="AppSetting_Changed"/>
+                                <TextBlock Text="Off by default. Enable only when troubleshooting DDC/CI issues (writes gui.log next to the exe)."
+                                           Style="{StaticResource SubLabel}" Margin="25,0,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Default Startup Category -->
+                        <Border Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Default Startup Category" Style="{StaticResource ItemTitle}" />
+                                <WrapPanel Orientation="Horizontal" Margin="0,4,0,2">
+                                    <RadioButton x:Name="RbDefFav" GroupName="DefaultTab" Content="Favorites" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="favorites"/>
+                                    <RadioButton x:Name="RbDefPresets" GroupName="DefaultTab" Content="Presets" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="presets"/>
+                                    <RadioButton x:Name="RbDefDisplay" GroupName="DefaultTab" Content="Display" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="display"/>
+                                    <RadioButton x:Name="RbDefColor" GroupName="DefaultTab" Content="Color" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="color"/>
+                                    <RadioButton x:Name="RbDefGaming" GroupName="DefaultTab" Content="Gaming Setup" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="gaming"/>
+                                    <RadioButton x:Name="RbDefAdvanced" GroupName="DefaultTab" Content="Advanced" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="advanced"/>
+                                    <RadioButton x:Name="RbDefInput" GroupName="DefaultTab" Content="Input" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="input"/>
+                                    <RadioButton x:Name="RbDefSystem" GroupName="DefaultTab" Content="System Set" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="system"/>
+                                    <RadioButton x:Name="RbDefAll" GroupName="DefaultTab" Content="All Settings" Style="{StaticResource SegmentButton}" Click="RbDefaultTab_Click" Tag="all"/>
+                                </WrapPanel>
+                                <TextBlock Text="Category opened automatically when launching the app." Style="{StaticResource SubLabel}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Auto-discovered Favorites Picker -->
+                        <Border Style="{StaticResource CardPanel}">
+                            <StackPanel>
+                                <TextBlock Text="Favorites Selection" Style="{StaticResource ItemTitle}" />
+                                <TextBlock Text="Choose which monitor settings appear in the Favorites tab (auto-discovered from all monitor sections):"
+                                           Style="{StaticResource SubLabel}" Margin="0,0,0,10" />
+                                <StackPanel x:Name="PanelFavoritesPicker"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Bottom Status Footer -->
+            <Border Grid.Row="2" Margin="0,10,0,0" Padding="0,8,0,0" BorderBrush="#232738" BorderThickness="0,1,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtStatus" Text="Ready" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

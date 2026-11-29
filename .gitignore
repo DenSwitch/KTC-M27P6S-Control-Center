@@ -1,0 +1,32 @@
+# .NET build outputs
+bin/
+obj/
+KtcControl-App/
+
+# Local runtime logs & user settings
+*.log
+*.log.old
+settings.json
+*.zip
+
+# IDE / Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+
+# Official vendor Electron files (if present in root)
+resources/
+locales/
+swiftshader/
+*.pak
+*.dll
+*.bin
+*.dat
+*.ico
+KTC-Monitor Control Center.exe
+Uninstall KTC-Monitor Control Center.exe
+LICENSE.electron.txt
+LICENSES.chromium.html
+vk_swiftshader_icd.json
