@@ -92,6 +92,43 @@ namespace KtcMonitorControl
         public bool SecondaryColorLoaded { get; set; }
     }
 
+    public class MonitorEntry
+    {
+        public string Id { get; set; } = "";
+        public string DeviceName { get; set; } = "";
+        public string ShortDevice { get; set; } = "";
+        public string PnpId { get; set; } = "";
+        public string FriendlyName { get; set; } = "";
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public int RefreshRate { get; set; }
+        public bool IsPrimary { get; set; }
+        public bool IsCompatible { get; set; }
+
+        public string DisplayLabel
+        {
+            get
+            {
+                string primary = IsPrimary ? " ★" : "";
+                string suffix = IsCompatible ? "" : " — Unsupported";
+                string dev = string.IsNullOrEmpty(ShortDevice) ? "" : $" ({ShortDevice}{primary})";
+                return $"{FriendlyName}{dev}{suffix}";
+            }
+        }
+
+        public string ToolTipText
+        {
+            get
+            {
+                string mode = (Width > 0 && Height > 0) ? $"{Width}×{Height} @ {RefreshRate}Hz" : "Unknown mode";
+                string status = IsCompatible ? "KTC/SKG monitor" : "Not a KTC/SKG monitor (disabled to prevent unsafe VCP writes)";
+                return $"{FriendlyName}\n{DeviceName} · {mode}\n{PnpId}\n{status}";
+            }
+        }
+
+        public override string ToString() => DisplayLabel;
+    }
+
     public class DdcciHelper : IDisposable
     {
         public const string SharedI2cMutexName = @"Local\KtcMonitorDdcciMutex";
@@ -196,6 +233,21 @@ namespace KtcMonitorControl
             public string viewGdiDeviceName;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAYCONFIG_TARGET_DEVICE_NAME
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            public uint flags;
+            public uint outputTechnology;
+            public ushort edidManufactureId;
+            public ushort edidProductCodeId;
+            public uint connectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+            public string monitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string monitorDevicePath;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
         {
@@ -235,6 +287,9 @@ namespace KtcMonitorControl
         private static extern bool EnumDisplaySettings(string? lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
 
         [DllImport("user32.dll")]
+        private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+        [DllImport("user32.dll")]
         private static extern int QueryDisplayConfig(
             uint flags,
             ref uint numPathArrayElements,
@@ -249,11 +304,17 @@ namespace KtcMonitorControl
         [DllImport("user32.dll")]
         private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
 
+        [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
+
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, out uint pdwNumberOfPhysicalMonitors);
 
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, uint dwPhysicalMonitorArraySize, [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
+
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool DestroyPhysicalMonitor(IntPtr hMonitor);
 
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
@@ -349,12 +410,31 @@ namespace KtcMonitorControl
         private PHYSICAL_MONITOR? _targetPhysicalMonitor;
         private string? _targetDeviceName;
         private string _targetDescription = "";
+        private string? _targetMonitorId;
+        private string? _preferredMonitorId;
+        private string? _preferredDeviceName;
+        private List<MonitorEntry> _detectedMonitors = new();
         private bool _hasMatchedKtcPnp;
         private bool _disposed;
 
         // NOTE: On Windows dxva2.dll, valid physical monitor handles are 0-based indices, so IntPtr.Zero (0) IS a valid handle!
         public bool IsConnected => _targetPhysicalMonitor.HasValue;
         public string MonitorName => _targetDescription;
+        public string? SelectedMonitorId => _targetMonitorId;
+        public string? SelectedDeviceName => _targetDeviceName;
+        public IReadOnlyList<MonitorEntry> DetectedMonitors
+        {
+            get { lock (_i2cLock) { return new List<MonitorEntry>(_detectedMonitors); } }
+        }
+
+        public void SetPreferredMonitor(string? monitorId, string? deviceName = null)
+        {
+            lock (_i2cLock)
+            {
+                _preferredMonitorId = string.IsNullOrWhiteSpace(monitorId) ? null : monitorId;
+                _preferredDeviceName = string.IsNullOrWhiteSpace(deviceName) ? null : deviceName;
+            }
+        }
 
         public DdcciHelper(bool autoInit = false, Action<string>? logger = null)
         {
@@ -409,12 +489,81 @@ namespace KtcMonitorControl
                 || pnpId.Contains("MONITOR\\KTC", StringComparison.OrdinalIgnoreCase);
         }
 
+        private static Dictionary<string, (string friendlyName, string devicePath)> GetDisplayConfigTargetMap()
+        {
+            var map = new Dictionary<string, (string friendlyName, string devicePath)>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                const uint QDC_ONLY_ACTIVE_PATHS = 2;
+                uint numPaths = 64, numModes = 256;
+                var paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
+                var modes = new DISPLAYCONFIG_MODE_INFO[numModes];
+                if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref numPaths, paths, ref numModes, modes, IntPtr.Zero) != 0)
+                    return map;
+
+                for (int i = 0; i < numPaths; i++)
+                {
+                    var srcName = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                    srcName.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE.DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                    srcName.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>();
+                    srcName.header.adapterId = paths[i].sourceInfo.adapterId;
+                    srcName.header.id = paths[i].sourceInfo.id;
+
+                    if (DisplayConfigGetDeviceInfo(ref srcName) != 0 || string.IsNullOrWhiteSpace(srcName.viewGdiDeviceName))
+                        continue;
+
+                    var targetName = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
+                    targetName.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE.DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                    targetName.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_TARGET_DEVICE_NAME>();
+                    targetName.header.adapterId = paths[i].targetInfo.adapterId;
+                    targetName.header.id = paths[i].targetInfo.id;
+
+                    if (DisplayConfigGetDeviceInfo(ref targetName) == 0)
+                    {
+                        string friendly = (targetName.monitorFriendlyDeviceName ?? "").Trim();
+                        string devPath = (targetName.monitorDevicePath ?? "").Trim();
+                        map[srcName.viewGdiDeviceName] = (friendly, devPath);
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static string FormatShortDevice(string? deviceName)
+        {
+            if (string.IsNullOrWhiteSpace(deviceName)) return "";
+            const string prefix = @"\\.\";
+            return deviceName.StartsWith(prefix, StringComparison.Ordinal)
+                ? deviceName.Substring(prefix.Length)
+                : deviceName;
+        }
+
+        private static string ResolveFriendlyName(string dcFriendly, string physDesc, string pnpId, bool isKtc)
+        {
+            if (!string.IsNullOrWhiteSpace(dcFriendly)) return dcFriendly;
+            if (!string.IsNullOrWhiteSpace(physDesc) &&
+                !physDesc.Equals("Generic PnP Monitor", StringComparison.OrdinalIgnoreCase) &&
+                !physDesc.Equals("Generic Monitor", StringComparison.OrdinalIgnoreCase))
+            {
+                return physDesc;
+            }
+            if (isKtc) return "KTC Monitor";
+            if (!string.IsNullOrWhiteSpace(pnpId))
+            {
+                var parts = pnpId.Split('\\');
+                if (parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]))
+                    return parts[1];
+            }
+            return "Display";
+        }
+
         /// <summary>
-        /// Enumerates physical monitors and strictly binds ONLY to the KTC M27P6S
-        /// (EDID PNP ID SKG27AE/SKG/KTC or KTC VCP Device ID 0xBD == 100).
-        /// Never falls back to other monitors (e.g. secondary displays during Dual-Mode switch).
+        /// Enumerates all physical monitors, builds DetectedMonitors (compatible KTC/SKG + unsupported displays),
+        /// and binds strictly to the preferred compatible KTC monitor (or first compatible KTC monitor if none set).
+        /// Never falls back to non-KTC monitors.
         /// </summary>
-        public bool RefreshMonitors(CancellationToken ct = default, int maxEnumAttempts = 3)
+        public bool RefreshMonitors(CancellationToken ct = default, int maxEnumAttempts = 3, bool strictPreferred = false)
         {
             lock (_i2cLock)
             {
@@ -425,7 +574,8 @@ namespace KtcMonitorControl
                 {
                     CleanupInternal();
 
-                    var candidates = new List<(PHYSICAL_MONITOR phys, string? deviceName, string pnpId)>();
+                    var targetMap = GetDisplayConfigTargetMap();
+                    var rawMonitors = new List<(IntPtr hMon, string devName, string pnpId, bool isPrimary, bool isKtcPnp, int w, int h, int hz, string dcFriendly, string dcPath)>();
 
                     for (int attempt = 0; attempt < maxEnumAttempts; attempt++)
                     {
@@ -434,95 +584,214 @@ namespace KtcMonitorControl
 
                         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) =>
                         {
-                            string? devName = null;
+                            string devName = "";
+                            bool isPrimary = false;
                             var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
                             if (GetMonitorInfo(hMon, ref mi))
                             {
-                                devName = mi.szDevice;
+                                devName = mi.szDevice ?? "";
+                                isPrimary = (mi.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY
                             }
-                            string pnpId = GetMonitorPnpId(devName);
 
-                            if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) && count > 0)
+                            string pnpId = GetMonitorPnpId(devName);
+                            bool isKtcPnp = IsKtcPnpId(pnpId);
+                            targetMap.TryGetValue(devName, out var dcInfo);
+
+                            int w = 0, h = 0, hz = 0;
+                            if (!string.IsNullOrEmpty(devName))
                             {
-                                var phys = new PHYSICAL_MONITOR[count];
-                                if (GetPhysicalMonitorsFromHMONITOR(hMon, count, phys))
+                                var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                                if (EnumDisplaySettings(devName, -1, ref dm))
                                 {
-                                    foreach (var p in phys)
-                                    {
-                                        candidates.Add((p, devName, pnpId));
-                                    }
+                                    w = dm.dmPelsWidth;
+                                    h = dm.dmPelsHeight;
+                                    hz = dm.dmDisplayFrequency;
                                 }
                             }
+
+                            rawMonitors.Add((hMon, devName, pnpId, isPrimary, isKtcPnp, w, h, hz, dcInfo.friendlyName ?? "", dcInfo.devicePath ?? ""));
                             return true;
                         }, IntPtr.Zero);
 
-                        if (candidates.Count > 0) break;
+                        if (rawMonitors.Count > 0) break;
                     }
 
-                    if (candidates.Count == 0 || ct.IsCancellationRequested)
+                    if (rawMonitors.Count == 0 || ct.IsCancellationRequested)
                     {
-                        _log?.Invoke($"RefreshMonitors: no candidates found (cancelled={ct.IsCancellationRequested}).");
-                        ReleaseCandidates(candidates, -1);
+                        _log?.Invoke($"RefreshMonitors: no monitors found (cancelled={ct.IsCancellationRequested}).");
+                        _detectedMonitors = new List<MonitorEntry>();
                         return false;
                     }
 
-                    for (int i = 0; i < candidates.Count; i++)
+                    bool anyKtcPnp = false;
+                    foreach (var rm in rawMonitors)
                     {
-                        _log?.Invoke($"RefreshMonitors: candidate[{i}] dev='{candidates[i].deviceName}' pnp='{candidates[i].pnpId}' desc='{candidates[i].phys.szPhysicalMonitorDescription}'");
+                        if (rm.isKtcPnp) { anyKtcPnp = true; _hasMatchedKtcPnp = true; break; }
                     }
 
-                    int matchedIndex = -1;
-                    string matchedDesc = "";
+                    // Only acquire dxva2 physical handles for compatible monitors (or all monitors ONLY when Pass 2 fallback is needed).
+                    // This avoids opening/destroying handles on unrelated displays (e.g. Corsair/Dell/Samsung) in multi-monitor setups.
+                    bool openHandlesForAll = !anyKtcPnp && !_hasMatchedKtcPnp;
+                    var candidates = new List<(PHYSICAL_MONITOR? phys, MonitorEntry entry)>();
 
-                    // Pass 1 (Instant, zero I2C on non-KTC displays): Match any KTC monitor by EDID PNP ID (SKG27AE / SKG / KTC)
-                    for (int i = 0; i < candidates.Count; i++)
+                    foreach (var rm in rawMonitors)
                     {
                         if (ct.IsCancellationRequested) break;
-                        if (IsKtcPnpId(candidates[i].pnpId))
+
+                        if (rm.isKtcPnp || openHandlesForAll)
                         {
-                            // Verify DDC/CI is responsive on this KTC monitor (0xBD or 0x10 so all KTC models like M27P6 / M27P6S work)
-                            bool bdOk = GetVcpInternal(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
-                            bool brOk = bdOk || GetVcpInternal(candidates[i].phys.hPhysicalMonitor, VCP_BRIGHTNESS, out _, out _, attempts: 2, ct);
-                            _log?.Invoke($"RefreshMonitors: Pass1 KTC[{i}] bdOk={bdOk}(val={cur}) brOk={brOk}");
-                            if (bdOk || brOk)
+                            if (GetNumberOfPhysicalMonitorsFromHMONITOR(rm.hMon, out uint count) && count > 0)
                             {
-                                matchedIndex = i;
-                                matchedDesc = "KTC M27P6S";
-                                _hasMatchedKtcPnp = true;
-                                break;
+                                var phys = new PHYSICAL_MONITOR[count];
+                                if (GetPhysicalMonitorsFromHMONITOR(rm.hMon, count, phys))
+                                {
+                                    for (int pIdx = 0; pIdx < phys.Length; pIdx++)
+                                    {
+                                        var p = phys[pIdx];
+                                        string stableId = !string.IsNullOrWhiteSpace(rm.dcPath)
+                                            ? rm.dcPath
+                                            : (!string.IsNullOrWhiteSpace(rm.pnpId) ? rm.pnpId : rm.devName);
+                                        if (phys.Length > 1) stableId = $"{stableId}#{pIdx}";
+
+                                        var entry = new MonitorEntry
+                                        {
+                                            Id = stableId,
+                                            DeviceName = rm.devName,
+                                            ShortDevice = FormatShortDevice(rm.devName),
+                                            PnpId = rm.pnpId,
+                                            FriendlyName = ResolveFriendlyName(rm.dcFriendly, p.szPhysicalMonitorDescription ?? "", rm.pnpId, rm.isKtcPnp),
+                                            Width = rm.w,
+                                            Height = rm.h,
+                                            RefreshRate = rm.hz,
+                                            IsPrimary = rm.isPrimary,
+                                            IsCompatible = rm.isKtcPnp
+                                        };
+                                        candidates.Add((p, entry));
+                                    }
+                                    continue;
+                                }
                             }
                         }
+
+                        // Non-KTC display (or failed handle acquisition): add to DetectedMonitors without opening dxva2 handles
+                        string fallbackId = !string.IsNullOrWhiteSpace(rm.dcPath)
+                            ? rm.dcPath
+                            : (!string.IsNullOrWhiteSpace(rm.pnpId) ? rm.pnpId : rm.devName);
+                        candidates.Add((null, new MonitorEntry
+                        {
+                            Id = fallbackId,
+                            DeviceName = rm.devName,
+                            ShortDevice = FormatShortDevice(rm.devName),
+                            PnpId = rm.pnpId,
+                            FriendlyName = ResolveFriendlyName(rm.dcFriendly, "", rm.pnpId, rm.isKtcPnp),
+                            Width = rm.w,
+                            Height = rm.h,
+                            RefreshRate = rm.hz,
+                            IsPrimary = rm.isPrimary,
+                            IsCompatible = rm.isKtcPnp
+                        }));
                     }
 
-                    // Pass 2 (Strict KTC-only fallback for unknown KTC EDID revisions): ONLY accept VCP 0xBD == 100.
-                    // Skip Pass 2 completely if we already know the KTC monitor uses an SKG/KTC PNP ID (avoids probing Samsung during Dual-Mode reboot).
-                    if (matchedIndex < 0 && !_hasMatchedKtcPnp && !ct.IsCancellationRequested)
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        var e = candidates[i].entry;
+                        string hStr = candidates[i].phys.HasValue ? candidates[i].phys!.Value.hPhysicalMonitor.ToString() : "none";
+                        _log?.Invoke($"RefreshMonitors: candidate[{i}] dev='{e.DeviceName}' name='{e.FriendlyName}' pnp='{e.PnpId}' id='{e.Id}' ktcPnp={e.IsCompatible} hPhys={hStr}");
+                    }
+
+                    // Pass 2 (Strict KTC-only fallback for unknown KTC EDID revisions): ONLY when no SKG/KTC PNP ID was seen at all.
+                    if (openHandlesForAll && !ct.IsCancellationRequested)
                     {
                         for (int i = 0; i < candidates.Count; i++)
                         {
                             if (ct.IsCancellationRequested) break;
-                            if (IsKtcPnpId(candidates[i].pnpId)) continue;
-                            bool bdOk = GetVcpInternal(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
+                            if (!candidates[i].phys.HasValue) continue;
+                            bool bdOk = GetVcpInternal(candidates[i].phys!.Value.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
                             _log?.Invoke($"RefreshMonitors: Pass2 candidate[{i}] bdOk={bdOk}(val={cur})");
                             if (bdOk && cur == 100)
                             {
-                                matchedIndex = i;
-                                matchedDesc = "KTC M27P6S";
+                                candidates[i].entry.IsCompatible = true;
+                            }
+                        }
+                    }
+
+                    // Build ordered index list of compatible candidates to try binding:
+                    // 1) Exact PreferredMonitorId match
+                    // 2) PreferredDeviceName match (survives Dual-Mode EDID product code swap on the same port)
+                    // 3) All other compatible candidates (unless strictPreferred is true)
+                    var tryOrder = new List<int>();
+                    int exactPrefIdx = -1;
+                    int devPrefIdx = -1;
+
+                    if (!string.IsNullOrEmpty(_preferredMonitorId))
+                    {
+                        for (int i = 0; i < candidates.Count; i++)
+                        {
+                            if (!candidates[i].entry.IsCompatible || !candidates[i].phys.HasValue) continue;
+                            if (string.Equals(candidates[i].entry.Id, _preferredMonitorId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                exactPrefIdx = i;
                                 break;
                             }
                         }
                     }
 
+                    if (exactPrefIdx < 0 && !string.IsNullOrEmpty(_preferredDeviceName))
+                    {
+                        for (int i = 0; i < candidates.Count; i++)
+                        {
+                            if (!candidates[i].entry.IsCompatible || !candidates[i].phys.HasValue) continue;
+                            if (string.Equals(candidates[i].entry.DeviceName, _preferredDeviceName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                devPrefIdx = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (exactPrefIdx >= 0) tryOrder.Add(exactPrefIdx);
+                    if (devPrefIdx >= 0 && devPrefIdx != exactPrefIdx) tryOrder.Add(devPrefIdx);
+
+                    if (!strictPreferred || (string.IsNullOrEmpty(_preferredMonitorId) && string.IsNullOrEmpty(_preferredDeviceName)))
+                    {
+                        for (int i = 0; i < candidates.Count; i++)
+                        {
+                            if (candidates[i].entry.IsCompatible && candidates[i].phys.HasValue && !tryOrder.Contains(i))
+                                tryOrder.Add(i);
+                        }
+                    }
+
+                    int matchedIndex = -1;
+                    foreach (int idx in tryOrder)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        IntPtr hPhys = candidates[idx].phys!.Value.hPhysicalMonitor;
+                        bool bdOk = GetVcpInternal(hPhys, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
+                        bool brOk = bdOk || GetVcpInternal(hPhys, VCP_BRIGHTNESS, out _, out _, attempts: 2, ct);
+                        _log?.Invoke($"RefreshMonitors: probe KTC[{idx}] ({candidates[idx].entry.FriendlyName}, hPhys={hPhys}) bdOk={bdOk}(val={cur}) brOk={brOk}");
+                        if (bdOk || brOk)
+                        {
+                            matchedIndex = idx;
+                            break;
+                        }
+                    }
+
+                    _detectedMonitors = new List<MonitorEntry>(candidates.Count);
+                    foreach (var c in candidates) _detectedMonitors.Add(c.entry);
+
                     if (matchedIndex >= 0)
                     {
-                        _targetPhysicalMonitor = candidates[matchedIndex].phys;
-                        _targetDeviceName = candidates[matchedIndex].deviceName;
-                        _targetDescription = matchedDesc;
-                        _log?.Invoke($"RefreshMonitors: bound to candidate[{matchedIndex}] ({_targetDeviceName}, {candidates[matchedIndex].pnpId}).");
+                        var chosen = candidates[matchedIndex];
+                        _targetPhysicalMonitor = chosen.phys!.Value;
+                        _targetDeviceName = chosen.entry.DeviceName;
+                        _targetDescription = chosen.entry.FriendlyName;
+                        _targetMonitorId = chosen.entry.Id;
+                        _preferredDeviceName = chosen.entry.DeviceName;
+                        _log?.Invoke($"RefreshMonitors: bound to candidate[{matchedIndex}] ({chosen.entry.FriendlyName}, {_targetDeviceName}, hPhys={_targetPhysicalMonitor.Value.hPhysicalMonitor}, id={_targetMonitorId}).");
                     }
                     else
                     {
-                        _log?.Invoke("RefreshMonitors: no KTC monitor matched.");
+                        _log?.Invoke($"RefreshMonitors: no responsive KTC monitor matched (strictPreferred={strictPreferred}, preferredId={_preferredMonitorId}).");
                     }
 
                     ReleaseCandidates(candidates, matchedIndex);
@@ -535,16 +804,16 @@ namespace KtcMonitorControl
             }
         }
 
-        private static void ReleaseCandidates(List<(PHYSICAL_MONITOR phys, string? deviceName, string pnpId)> candidates, int keepIndex)
+        private static void ReleaseCandidates(List<(PHYSICAL_MONITOR? phys, MonitorEntry entry)> candidates, int keepIndex)
         {
-            var toDestroy = new List<PHYSICAL_MONITOR>();
+            // Destroy each unused physical handle individually via DestroyPhysicalMonitor
+            // (safer than passing handles from multiple different HMONITORs in one DestroyPhysicalMonitors array).
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (i != keepIndex) toDestroy.Add(candidates[i].phys);
-            }
-            if (toDestroy.Count > 0)
-            {
-                DestroyPhysicalMonitors((uint)toDestroy.Count, toDestroy.ToArray());
+                if (i != keepIndex && candidates[i].phys.HasValue)
+                {
+                    DestroyPhysicalMonitor(candidates[i].phys!.Value.hPhysicalMonitor);
+                }
             }
         }
 
@@ -554,7 +823,8 @@ namespace KtcMonitorControl
         /// </summary>
         public bool ProbeReady(CancellationToken ct = default, uint? expectedDualMode = null)
         {
-            if (!RefreshMonitors(ct, maxEnumAttempts: 1)) return false;
+            bool hasPref = !string.IsNullOrEmpty(_preferredMonitorId) || !string.IsNullOrEmpty(_preferredDeviceName);
+            if (!RefreshMonitors(ct, maxEnumAttempts: 1, strictPreferred: hasPref)) return false;
 
             lock (_i2cLock)
             {
@@ -564,18 +834,20 @@ namespace KtcMonitorControl
                 try
                 {
                     IntPtr hMon = _targetPhysicalMonitor!.Value.hPhysicalMonitor;
-                    if (!GetVcpInternal(hMon, VCP_DUAL_MODE, out uint dmCur, out _, attempts: 1, ct))
+                    bool dmOk = GetVcpInternal(hMon, VCP_DUAL_MODE, out uint dmCur, out _, attempts: 1, ct);
+                    if (expectedDualMode.HasValue)
                     {
-                        return false;
+                        if (!dmOk) return false;
+                        if (dmCur != expectedDualMode.Value)
+                        {
+                            _log?.Invoke($"ProbeReady: VCP 0xE5 Dual-Mode={dmCur}, waiting for {expectedDualMode.Value}...");
+                            return false;
+                        }
+                        return true;
                     }
 
-                    if (expectedDualMode.HasValue && dmCur != expectedDualMode.Value)
-                    {
-                        _log?.Invoke($"ProbeReady: VCP 0xE5 Dual-Mode={dmCur}, waiting for {expectedDualMode.Value}...");
-                        return false;
-                    }
-
-                    return true;
+                    // For generic readiness (e.g. non-Dual-Mode KTC models or WM_DISPLAYCHANGE), accept either 0xE5 or Brightness (0x10)
+                    return dmOk || GetVcpInternal(hMon, VCP_BRIGHTNESS, out _, out _, attempts: 1, ct);
                 }
                 finally
                 {
@@ -606,9 +878,10 @@ namespace KtcMonitorControl
                     ReleaseCrossProcessLock();
                 }
 
-                // Handle may have gone stale after a display change — re-acquire once and retry
+                // Handle may have gone stale after a display change — re-acquire once (strictly for the chosen monitor) and retry
                 if (ct.IsCancellationRequested) return false;
-                if (!RefreshMonitors(ct, maxEnumAttempts: 2)) return false;
+                bool hasPref = !string.IsNullOrEmpty(_preferredMonitorId) || !string.IsNullOrEmpty(_preferredDeviceName);
+                if (!RefreshMonitors(ct, maxEnumAttempts: 2, strictPreferred: hasPref)) return false;
 
                 if (!AcquireCrossProcessLock(5000, ct)) return false;
                 try
@@ -690,11 +963,24 @@ namespace KtcMonitorControl
                 return false;
             }
 
+            // Distinguish "3 unsupported VCP codes on another KTC model/firmware" from an actual monitor disconnect.
+            bool IsReallyDisconnected()
+            {
+                if (ct.IsCancellationRequested) return true;
+                if (consecutiveFailures < 3) return false;
+                if (GetVcp(VCP_BRIGHTNESS, out _, ct))
+                {
+                    consecutiveFailures = 0;
+                    return false;
+                }
+                return true;
+            }
+
             // Always read live scaler resolution & exact vertical refresh for the header badge (~60ms)
             if (ReadReg(VCP_HW_RES_WIDTH, out uint hdrW)) state.HwResWidth = hdrW;
             if (ReadReg(VCP_HW_RES_HEIGHT, out uint hdrH)) state.HwResHeight = hdrH;
             if (ReadReg(VCP_V_FREQ, out uint hdrVf)) state.VerticalFreqX100 = hdrVf;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             bool Need(string key) => featureKeys.Contains(key);
 
@@ -702,7 +988,7 @@ namespace KtcMonitorControl
             if (Need("brightness") && ReadReg(VCP_BRIGHTNESS, out uint br) && br > 0) state.Brightness = br;
             if (Need("contrast") && ReadReg(VCP_CONTRAST, out uint contrast) && contrast > 0) state.Contrast = contrast;
             if (Need("blackeq") && ReadReg(VCP_BLACK_EQUALIZE, out uint beq)) state.BlackEq = beq;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             if (Need("sharpness") && ReadReg(VCP_SHARPNESS, out uint sharp)) state.Sharpness = sharp;
             if (Need("preset") && ReadReg(VCP_PRESET, out uint preset)) state.Preset = preset;
@@ -713,7 +999,7 @@ namespace KtcMonitorControl
             {
                 state.ProfMode = prof;
             }
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Gaming Setup
             if (Need("sync") && ReadReg(VCP_ADAPTIVE_SYNC, out uint sync)) state.AdaptiveSync = sync;
@@ -726,7 +1012,7 @@ namespace KtcMonitorControl
             }
             if (Need("lag") && ReadReg(VCP_LOW_INPUT_LAG, out uint lag)) state.LowInputLag = lag;
             if (Need("dac") && ReadReg(VCP_DAC_MPRT, out uint dac)) state.Dac = dac;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Advanced Settings
             if (Need("hdr") && ReadReg(VCP_HDR, out uint hdr)) state.Hdr = hdr;
@@ -737,7 +1023,7 @@ namespace KtcMonitorControl
             if (Need("dualmode") && ReadReg(VCP_DUAL_MODE, out uint dm)) state.DualMode = dm;
             if (Need("uniformity") && ReadReg(VCP_SMART_UNIFORMITY, out uint uni)) state.SmartUniformity = uni;
             if (Need("dsc") && ReadReg(VCP_DSC, out uint dsc)) state.Dsc = dsc;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Input & System
             if (Need("input") && ReadReg(VCP_INPUT_SOURCE, out uint inp)) state.InputSource = inp;
@@ -761,7 +1047,7 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_USAGE_TIME, out uint hrs)) state.UsageHours = hrs;
                 if (ReadReg(VCP_H_FREQ, out uint hf)) state.HorizontalFreqX100 = hf;
             }
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Color
             if (Need("colortemp"))
@@ -777,7 +1063,7 @@ namespace KtcMonitorControl
             if (Need("gamma") && ReadReg(VCP_GAMMA, out uint gamma)) state.Gamma = gamma;
             if (Need("lowblue") && ReadReg(VCP_LOW_BLUE_LIGHT, out uint lowBlue)) state.LowBlue = lowBlue;
             if (Need("colorrange") && ReadReg(VCP_COLOR_RANGE, out uint colRange)) state.ColorRange = colRange;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             if (Need("hue") && state.ProfMode == 0)
             {
@@ -787,7 +1073,7 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_HUE_CYAN, out uint hc)) state.HueCyan = hc;
                 if (ReadReg(VCP_HUE_MAGENTA, out uint hm)) state.HueMagenta = hm;
                 if (ReadReg(VCP_HUE_YELLOW, out uint hy)) state.HueYellow = hy;
-                if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+                if (IsReallyDisconnected()) return HandlePollAbort(ct);
             }
 
             if (Need("sat") && state.ProfMode == 0)
@@ -798,7 +1084,7 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_SAT_CYAN, out uint sc)) state.SatCyan = sc;
                 if (ReadReg(VCP_SAT_MAGENTA, out uint sm)) state.SatMagenta = sm;
                 if (ReadReg(VCP_SAT_YELLOW, out uint sy)) state.SatYellow = sy;
-                if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+                if (IsReallyDisconnected()) return HandlePollAbort(ct);
             }
 
             return ct.IsCancellationRequested ? null : state;
@@ -844,30 +1130,43 @@ namespace KtcMonitorControl
                 return false;
             }
 
+            // Distinguish "3 unsupported VCP codes on another KTC model/firmware" from an actual monitor disconnect.
+            bool IsReallyDisconnected()
+            {
+                if (ct.IsCancellationRequested) return true;
+                if (consecutiveFailures < 3) return false;
+                if (GetVcp(VCP_BRIGHTNESS, out _, ct))
+                {
+                    consecutiveFailures = 0;
+                    return false;
+                }
+                return true;
+            }
+
             // Always read live scaler resolution & exact vertical refresh for the header badge (~60ms)
             if (ReadReg(VCP_HW_RES_WIDTH, out uint hdrW)) state.HwResWidth = hdrW;
             if (ReadReg(VCP_HW_RES_HEIGHT, out uint hdrH)) state.HwResHeight = hdrH;
             if (ReadReg(VCP_V_FREQ, out uint hdrVf)) state.VerticalFreqX100 = hdrVf;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Display
             if (ReadReg(VCP_BRIGHTNESS, out uint br) && br > 0) state.Brightness = br;
             if (ReadReg(VCP_CONTRAST, out uint contrast) && contrast > 0) state.Contrast = contrast;
             if (ReadReg(VCP_BLACK_EQUALIZE, out uint beq)) state.BlackEq = beq;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             if (ReadReg(VCP_SHARPNESS, out uint sharp)) state.Sharpness = sharp;
             if (ReadReg(VCP_PRESET, out uint preset)) state.Preset = preset;
             if (ReadReg(VCP_ASPECT_RATIO, out uint aspect)) state.AspectRatio = aspect;
             if (ReadReg(VCP_PROFESSIONAL_MODE, out uint prof)) state.ProfMode = prof;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Core Color
             if (ReadReg(VCP_COLOR_TEMP, out uint ctVal)) state.ColorTemp = ctVal;
             if (ReadReg(VCP_GAMMA, out uint gamma)) state.Gamma = gamma;
             if (ReadReg(VCP_LOW_BLUE_LIGHT, out uint lowBlue)) state.LowBlue = lowBlue;
             if (ReadReg(VCP_COLOR_RANGE, out uint colRange)) state.ColorRange = colRange;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Gaming Setup
             if (ReadReg(VCP_ADAPTIVE_SYNC, out uint sync)) state.AdaptiveSync = sync;
@@ -877,7 +1176,7 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_FPS_DISPLAY, out uint fps)) state.FpsCounter = fps;
             if (ReadReg(VCP_LOW_INPUT_LAG, out uint lag)) state.LowInputLag = lag;
             if (ReadReg(VCP_DAC_MPRT, out uint dac)) state.Dac = dac;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Advanced Settings
             if (ReadReg(VCP_HDR, out uint hdr)) state.Hdr = hdr;
@@ -888,7 +1187,7 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_DUAL_MODE, out uint dm)) state.DualMode = dm;
             if (ReadReg(VCP_SMART_UNIFORMITY, out uint uni)) state.SmartUniformity = uni;
             if (ReadReg(VCP_DSC, out uint dsc)) state.Dsc = dsc;
-            if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return HandlePollAbort(ct);
+            if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
             // Input & System
             if (ReadReg(VCP_INPUT_SOURCE, out uint inp)) state.InputSource = inp;
@@ -930,12 +1229,25 @@ namespace KtcMonitorControl
                 return false;
             }
 
+            // Distinguish "3 unsupported VCP codes on another KTC model/firmware" from an actual monitor disconnect.
+            bool IsReallyDisconnected()
+            {
+                if (ct.IsCancellationRequested) return true;
+                if (consecutiveFailures < 3) return false;
+                if (GetVcp(VCP_BRIGHTNESS, out _, ct))
+                {
+                    consecutiveFailures = 0;
+                    return false;
+                }
+                return true;
+            }
+
             if (state.ColorTemp != 4)
             {
                 if (ReadReg(VCP_COLOR_TEMP_RED, out uint ur)) state.UserRed = ur;
                 if (ReadReg(VCP_COLOR_TEMP_GREEN, out uint ug)) state.UserGreen = ug;
                 if (ReadReg(VCP_COLOR_TEMP_BLUE, out uint ub)) state.UserBlue = ub;
-                if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return false;
+                if (IsReallyDisconnected()) return false;
             }
 
             // 6-Axis Hue & Saturation are only active in Native mode (profMode == 0)
@@ -947,7 +1259,7 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_HUE_CYAN, out uint hc)) state.HueCyan = hc;
                 if (ReadReg(VCP_HUE_MAGENTA, out uint hm)) state.HueMagenta = hm;
                 if (ReadReg(VCP_HUE_YELLOW, out uint hy)) state.HueYellow = hy;
-                if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return false;
+                if (IsReallyDisconnected()) return false;
 
                 if (ReadReg(VCP_SAT_RED, out uint sr)) state.SatRed = sr;
                 if (ReadReg(VCP_SAT_GREEN, out uint sg)) state.SatGreen = sg;
@@ -955,7 +1267,7 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_SAT_CYAN, out uint sc)) state.SatCyan = sc;
                 if (ReadReg(VCP_SAT_MAGENTA, out uint sm)) state.SatMagenta = sm;
                 if (ReadReg(VCP_SAT_YELLOW, out uint sy)) state.SatYellow = sy;
-                if (consecutiveFailures >= 3 || ct.IsCancellationRequested) return false;
+                if (IsReallyDisconnected()) return false;
             }
 
             state.SecondaryColorLoaded = true;
@@ -996,10 +1308,8 @@ namespace KtcMonitorControl
         {
             try
             {
-                uint pathCount = 0;
-                uint modeCount = 0;
                 const uint QDC_ONLY_ACTIVE_PATHS = 0x00000002;
-                int status = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, null, ref modeCount, null, IntPtr.Zero);
+                int status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint pathCount, out uint modeCount);
                 if (status != 0 || pathCount == 0) return false;
 
                 var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
@@ -1097,11 +1407,12 @@ namespace KtcMonitorControl
         {
             if (_targetPhysicalMonitor.HasValue)
             {
-                DestroyPhysicalMonitors(1, new[] { _targetPhysicalMonitor.Value });
+                DestroyPhysicalMonitor(_targetPhysicalMonitor.Value.hPhysicalMonitor);
                 _targetPhysicalMonitor = null;
             }
             _targetDeviceName = null;
             _targetDescription = "";
+            _targetMonitorId = null;
         }
 
         public void Dispose()

@@ -51,6 +51,7 @@ namespace KtcMonitorControl
         public bool ShowPresetsInFavorites { get; set; } = true;
         public bool HideWindowsModeInHeader { get; set; } = false;
         public bool EnableDiagnosticLogging { get; set; } = false;
+        public string? SelectedMonitorId { get; set; } = null;
         public List<string> FavoriteIds { get; set; } = new()
         {
             "brightness",

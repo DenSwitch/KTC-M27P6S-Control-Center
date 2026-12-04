@@ -339,6 +339,11 @@
                                 <Setter Property="Foreground" Value="{StaticResource AccentTeal}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#5B6275"/>
+                                <Setter Property="Opacity" Value="0.65"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -423,12 +428,33 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Brand / Logo Area -->
+                    <!-- Brand / Logo Area -->
                 <StackPanel Grid.Row="0" Margin="0,0,0,14">
                     <TextBlock Text="KTC M27P6S" FontSize="{StaticResource FontTitle}" FontWeight="Bold" Foreground="#FFFFFF" />
                     <TextBlock Text="Control Center" FontSize="{StaticResource FontCaption}" Foreground="{StaticResource AccentKtcPink}" FontWeight="SemiBold" Margin="0,1,0,8" />
-                    
-                    <Border Background="#1F2333" CornerRadius="4" Padding="8,5" Margin="0,2,0,0">
+
+                    <ComboBox x:Name="CmbMonitorSelector"
+                              Style="{StaticResource DarkComboBox}"
+                              FontSize="{StaticResource FontCaption}"
+                              Padding="8,5"
+                              Margin="0,2,0,6"
+                              SelectionChanged="CmbMonitorSelector_SelectionChanged"
+                              ToolTip="Select target KTC monitor (non-KTC displays are shown as unsupported)">
+                        <ComboBox.ItemContainerStyle>
+                            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                                <Setter Property="IsEnabled" Value="{Binding IsCompatible}"/>
+                                <Setter Property="ToolTip" Value="{Binding ToolTipText}"/>
+                                <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+                            </Style>
+                        </ComboBox.ItemContainerStyle>
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DisplayLabel}" TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <Border Background="#1F2333" CornerRadius="4" Padding="8,5" Margin="0,0,0,0">
                         <TextBlock x:Name="TxtSidebarMonitorInfo" Text="Connecting..." FontSize="{StaticResource FontCaption}" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" />
                     </Border>
                 </StackPanel>
@@ -658,6 +684,7 @@
                                         <TextBlock Grid.Column="1" x:Name="TxtBlackEqVal" Text="50" FontSize="{StaticResource FontBody}" FontWeight="Bold" Foreground="{StaticResource AccentTeal}" />
                                     </Grid>
                                     <Slider x:Name="SliderBlackEq" Minimum="0" Maximum="100" Value="50" SmallChange="5" LargeChange="10"
+                                            TickFrequency="5" IsSnapToTickEnabled="True"
                                             Margin="0,4,0,6" ValueChanged="SliderBlackEq_ValueChanged" />
                                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,4">
                                         <Button Content="0" Style="{StaticResource QuickButton}" Click="BtnQuickBlackEq_Click" Tag="0"/>

@@ -119,6 +119,21 @@ namespace KtcCli
             public string viewGdiDeviceName;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAYCONFIG_TARGET_DEVICE_NAME
+        {
+            public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+            public uint flags;
+            public uint outputTechnology;
+            public ushort edidManufactureId;
+            public ushort edidProductCodeId;
+            public uint connectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+            public string monitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string monitorDevicePath;
+        }
+
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private struct DISPLAY_DEVICE
         {
@@ -152,6 +167,9 @@ namespace KtcCli
         private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
 
         [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
+
+        [DllImport("user32.dll")]
         private static extern int QueryDisplayConfig(
             uint flags,
             ref uint numPathArrayElements,
@@ -168,6 +186,9 @@ namespace KtcCli
 
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, uint dwPhysicalMonitorArraySize, [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
+
+        [DllImport("dxva2.dll", SetLastError = true)]
+        private static extern bool DestroyPhysicalMonitor(IntPtr hMonitor);
 
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
@@ -251,13 +272,29 @@ namespace KtcCli
             }
 
             bool jsonRequested = false;
+            bool listRequested = false;
+            string? monitorFilter = null;
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--json" || args[i] == "-j")
+                string a = args[i].ToLowerInvariant();
+                if (a == "--json" || a == "-j")
                 {
                     jsonRequested = true;
-                    break;
                 }
+                else if (a == "--list" || a == "--list-monitors")
+                {
+                    listRequested = true;
+                }
+                else if ((a == "--monitor" || a == "-m") && i + 1 < args.Length)
+                {
+                    monitorFilter = args[++i];
+                }
+            }
+
+            if (listRequested)
+            {
+                PrintMonitorList(jsonRequested);
+                return;
             }
 
             using var i2cMutex = new Mutex(false, @"Local\KtcMonitorDdcciMutex");
@@ -267,16 +304,19 @@ namespace KtcCli
                 try { mutexOwned = i2cMutex.WaitOne(10000); }
                 catch (AbandonedMutexException) { mutexOwned = true; }
 
-                var found = FindKtcMonitor();
+                var found = FindKtcMonitor(monitorFilter);
                 if (!found.HasValue)
                 {
+                    string errMsg = string.IsNullOrWhiteSpace(monitorFilter)
+                        ? "Monitor not found or DDC/CI disabled in OSD"
+                        : $"Compatible KTC monitor matching '{monitorFilter}' not found (use --list to view monitors)";
                     if (jsonRequested)
                     {
-                        Console.WriteLine("{\"connected\":false,\"error\":\"Monitor not found or DDC/CI disabled in OSD\"}");
+                        Console.WriteLine(JsonSerializer.Serialize(new { connected = false, error = errMsg }));
                     }
                     else
                     {
-                        Console.WriteLine("Error: No monitors found or DDC/CI is disabled in monitor OSD.");
+                        Console.WriteLine($"Error: {errMsg}.");
                     }
                     return;
                 }
@@ -285,7 +325,7 @@ namespace KtcCli
                 bool hasPhysMon = true;
                 var hMon = physMon.hPhysicalMonitor;
                 string? deviceName = found.Value.deviceName;
-                string monName = string.IsNullOrWhiteSpace(physMon.szPhysicalMonitorDescription) ? "KTC M27P6S" : physMon.szPhysicalMonitorDescription;
+                string monName = found.Value.friendlyName;
 
                 try
                 {
@@ -294,6 +334,11 @@ namespace KtcCli
                         string arg = args[i].ToLowerInvariant();
                         switch (arg)
                         {
+                            case "--monitor":
+                            case "-m":
+                                if (i + 1 < args.Length) i++;
+                                break;
+
                             case "--status":
                             case "-s":
                                 if (jsonRequested)
@@ -1287,6 +1332,8 @@ namespace KtcCli
             Console.WriteLine("  --mute <on|off|toggle>       Set audio mute");
             Console.WriteLine("  -s, --status                 Print all current monitor settings");
             Console.WriteLine("  -j, --json                   Output status as JSON (for automation / GUI integration)");
+            Console.WriteLine("  --list, --list-monitors      List all connected displays and compatibility status");
+            Console.WriteLine("  -m, --monitor <idx|name>     Target a specific KTC monitor (1-based index, DISPLAYn, or name)");
             Console.WriteLine("  -g, --gui                    Launch Graphical User Interface");
             Console.WriteLine("\nExamples:");
             Console.WriteLine("  ktc.exe -s");
@@ -1334,9 +1381,139 @@ namespace KtcCli
                 || pnpId.Contains("MONITOR\\KTC", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static (PHYSICAL_MONITOR phys, string? deviceName)? FindKtcMonitor(int maxEnumAttempts = 3)
+        private static Dictionary<string, (string friendlyName, string devicePath)> GetDisplayConfigTargetMap()
         {
-            var candidates = new List<(PHYSICAL_MONITOR phys, string? deviceName, string pnpId)>();
+            var map = new Dictionary<string, (string friendlyName, string devicePath)>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                const uint QDC_ONLY_ACTIVE_PATHS = 2;
+                uint numPaths = 64, numModes = 256;
+                var paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
+                var modes = new DISPLAYCONFIG_MODE_INFO[numModes];
+                if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref numPaths, paths, ref numModes, modes, IntPtr.Zero) != 0)
+                    return map;
+
+                for (int i = 0; i < numPaths; i++)
+                {
+                    var srcName = new DISPLAYCONFIG_SOURCE_DEVICE_NAME();
+                    srcName.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE.DISPLAYCONFIG_DEVICE_INFO_GET_HEADER_NAME;
+                    srcName.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>();
+                    srcName.header.adapterId = paths[i].sourceInfo.adapterId;
+                    srcName.header.id = paths[i].sourceInfo.id;
+
+                    if (DisplayConfigGetDeviceInfo(ref srcName) != 0 || string.IsNullOrWhiteSpace(srcName.viewGdiDeviceName))
+                        continue;
+
+                    var targetName = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
+                    targetName.header.type = DISPLAYCONFIG_DEVICE_INFO_TYPE.DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                    targetName.header.size = (uint)Marshal.SizeOf<DISPLAYCONFIG_TARGET_DEVICE_NAME>();
+                    targetName.header.adapterId = paths[i].targetInfo.adapterId;
+                    targetName.header.id = paths[i].targetInfo.id;
+
+                    if (DisplayConfigGetDeviceInfo(ref targetName) == 0)
+                    {
+                        map[srcName.viewGdiDeviceName] = (
+                            (targetName.monitorFriendlyDeviceName ?? "").Trim(),
+                            (targetName.monitorDevicePath ?? "").Trim());
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static string ResolveFriendlyName(string dcFriendly, string physDesc, string pnpId, bool isKtc)
+        {
+            if (!string.IsNullOrWhiteSpace(dcFriendly)) return dcFriendly;
+            if (!string.IsNullOrWhiteSpace(physDesc) &&
+                !physDesc.Equals("Generic PnP Monitor", StringComparison.OrdinalIgnoreCase) &&
+                !physDesc.Equals("Generic Monitor", StringComparison.OrdinalIgnoreCase))
+            {
+                return physDesc;
+            }
+            return isKtc ? "KTC Monitor" : (string.IsNullOrWhiteSpace(pnpId) ? "Display" : pnpId);
+        }
+
+        private static void PrintMonitorList(bool asJson)
+        {
+            var targetMap = GetDisplayConfigTargetMap();
+            var list = new List<object>();
+            var lines = new List<string>();
+            int idx = 0;
+
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) =>
+            {
+                string devName = "";
+                bool isPrimary = false;
+                var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    devName = mi.szDevice ?? "";
+                    isPrimary = (mi.dwFlags & 1) != 0;
+                }
+                string pnpId = GetMonitorPnpId(devName);
+                bool isKtc = IsKtcPnpId(pnpId);
+                targetMap.TryGetValue(devName, out var dcInfo);
+
+                int w = 0, h = 0, hz = 0;
+                if (!string.IsNullOrEmpty(devName))
+                {
+                    var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                    if (EnumDisplaySettings(devName, -1, ref dm))
+                    {
+                        w = dm.dmPelsWidth;
+                        h = dm.dmPelsHeight;
+                        hz = dm.dmDisplayFrequency;
+                    }
+                }
+
+                string desc = "";
+                if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) && count > 0)
+                {
+                    var phys = new PHYSICAL_MONITOR[count];
+                    if (GetPhysicalMonitorsFromHMONITOR(hMon, count, phys))
+                    {
+                        desc = phys[0].szPhysicalMonitorDescription ?? "";
+                        DestroyPhysicalMonitors(count, phys);
+                    }
+                }
+
+                idx++;
+                string friendly = ResolveFriendlyName(dcInfo.friendlyName ?? "", desc, pnpId, isKtc);
+                string shortDev = devName.StartsWith(@"\\.\") ? devName.Substring(4) : devName;
+
+                list.Add(new
+                {
+                    index = idx,
+                    name = friendly,
+                    device = shortDev,
+                    primary = isPrimary,
+                    resolution = $"{w}x{h}@{hz}Hz",
+                    compatible = isKtc,
+                    pnpId,
+                    devicePath = dcInfo.devicePath ?? ""
+                });
+                string suffix = isKtc ? "" : " [Unsupported]";
+                lines.Add($"  [{idx}] {friendly} ({shortDev}{(isPrimary ? ", Primary" : "")}) — {w}x{h}@{hz}Hz{suffix}");
+                return true;
+            }, IntPtr.Zero);
+
+            if (asJson)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(list));
+            }
+            else
+            {
+                Console.WriteLine("Connected Monitors:");
+                foreach (var line in lines) Console.WriteLine(line);
+                if (lines.Count == 0) Console.WriteLine("  (none)");
+            }
+        }
+
+        private static (PHYSICAL_MONITOR phys, string? deviceName, string friendlyName)? FindKtcMonitor(string? monitorFilter = null, int maxEnumAttempts = 3)
+        {
+            var targetMap = GetDisplayConfigTargetMap();
+            var candidates = new List<(PHYSICAL_MONITOR phys, string? deviceName, string pnpId, string friendlyName, string devicePath, bool isKtc)>();
             for (int attempt = 0; attempt < maxEnumAttempts; attempt++)
             {
                 if (attempt > 0) Thread.Sleep(120);
@@ -1349,6 +1526,8 @@ namespace KtcCli
                         devName = mi.szDevice;
                     }
                     string pnpId = GetMonitorPnpId(devName);
+                    bool isKtc = IsKtcPnpId(pnpId);
+                    targetMap.TryGetValue(devName ?? "", out var dcInfo);
 
                     if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) && count > 0)
                     {
@@ -1357,7 +1536,8 @@ namespace KtcCli
                         {
                             foreach (var p in phys)
                             {
-                                candidates.Add((p, devName, pnpId));
+                                string friendly = ResolveFriendlyName(dcInfo.friendlyName ?? "", p.szPhysicalMonitorDescription ?? "", pnpId, isKtc);
+                                candidates.Add((p, devName, pnpId, friendly, dcInfo.devicePath ?? "", isKtc));
                             }
                         }
                     }
@@ -1371,44 +1551,77 @@ namespace KtcCli
 
             int matchedIndex = -1;
 
-            // Pass 1: Instant match by KTC EDID PNP ID (SKG27AE / SKG / KTC) without probing non-KTC displays
-            for (int i = 0; i < candidates.Count; i++)
+            if (!string.IsNullOrWhiteSpace(monitorFilter))
             {
-                if (IsKtcPnpId(candidates[i].pnpId) &&
-                    (GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out _, attempts: 2) ||
-                     GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_BRIGHTNESS, out _, attempts: 2)))
+                string f = monitorFilter.Trim();
+                if (int.TryParse(f, out int oneBased) && oneBased >= 1 && oneBased <= candidates.Count)
                 {
-                    matchedIndex = i;
-                    break;
+                    int idx = oneBased - 1;
+                    if (candidates[idx].isKtc &&
+                        (GetVcpSafe(candidates[idx].phys.hPhysicalMonitor, VCP_DEVICE_ID, out _, attempts: 2) ||
+                         GetVcpSafe(candidates[idx].phys.hPhysicalMonitor, VCP_BRIGHTNESS, out _, attempts: 2)))
+                    {
+                        matchedIndex = idx;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        var c = candidates[i];
+                        if (!c.isKtc) continue;
+                        bool nameMatch = c.friendlyName.Contains(f, StringComparison.OrdinalIgnoreCase)
+                            || (c.deviceName?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false)
+                            || c.pnpId.Contains(f, StringComparison.OrdinalIgnoreCase)
+                            || c.devicePath.Contains(f, StringComparison.OrdinalIgnoreCase);
+                        if (nameMatch &&
+                            (GetVcpSafe(c.phys.hPhysicalMonitor, VCP_DEVICE_ID, out _, attempts: 2) ||
+                             GetVcpSafe(c.phys.hPhysicalMonitor, VCP_BRIGHTNESS, out _, attempts: 2)))
+                        {
+                            matchedIndex = i;
+                            break;
+                        }
+                    }
                 }
             }
-
-            // Pass 2: Strict KTC-only fallback (VCP 0xBD == 100 only — never fall back to secondary non-KTC monitors)
-            if (matchedIndex < 0)
+            else
             {
+                // Pass 1: Instant match by KTC EDID PNP ID (SKG27AE / SKG / KTC) without probing non-KTC displays
                 for (int i = 0; i < candidates.Count; i++)
                 {
-                    if (IsKtcPnpId(candidates[i].pnpId)) continue;
-                    if (GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, attempts: 1) && cur == 100)
+                    if (candidates[i].isKtc &&
+                        (GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out _, attempts: 2) ||
+                         GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_BRIGHTNESS, out _, attempts: 2)))
                     {
                         matchedIndex = i;
                         break;
                     }
                 }
+
+                // Pass 2: Strict KTC-only fallback (VCP 0xBD == 100 only — never fall back to secondary non-KTC monitors)
+                if (matchedIndex < 0)
+                {
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        if (candidates[i].isKtc) continue;
+                        if (GetVcpSafe(candidates[i].phys.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, attempts: 1) && cur == 100)
+                        {
+                            matchedIndex = i;
+                            break;
+                        }
+                    }
+                }
             }
 
-            // Properly release all non-selected physical monitor handles
-            var toDestroy = new List<PHYSICAL_MONITOR>();
+            // Properly release all non-selected physical monitor handles individually
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (i != matchedIndex) toDestroy.Add(candidates[i].phys);
-            }
-            if (toDestroy.Count > 0)
-            {
-                DestroyPhysicalMonitors((uint)toDestroy.Count, toDestroy.ToArray());
+                if (i != matchedIndex) DestroyPhysicalMonitor(candidates[i].phys.hPhysicalMonitor);
             }
 
-            return matchedIndex >= 0 ? (candidates[matchedIndex].phys, candidates[matchedIndex].deviceName) : null;
+            return matchedIndex >= 0
+                ? (candidates[matchedIndex].phys, candidates[matchedIndex].deviceName, candidates[matchedIndex].friendlyName)
+                : null;
         }
 
         private static bool GetVcpSafe(IntPtr hMon, byte code, out uint cur, int attempts = 3)

@@ -26,6 +26,7 @@ namespace KtcMonitorControl
         private readonly List<Border> _untaggedCards = new();
 
         private bool _isUpdatingUi = true;
+        private bool _isUpdatingMonitorList = false;
         private bool _isInitialized = false;
         private bool _isLoading = false;
         private int _refreshGeneration = 0;
@@ -72,6 +73,7 @@ namespace KtcMonitorControl
         {
             _settings = AppSettings.Load();
             _loggingEnabled = _settings.EnableDiagnosticLogging;
+            _ddcci.SetPreferredMonitor(_settings.SelectedMonitorId);
             _activeTab = _settings.DefaultTab;
             _isInitialized = false;
             _isUpdatingUi = true;
@@ -245,6 +247,10 @@ namespace KtcMonitorControl
                 PanelPresets.IsEnabled = !shouldLock;
                 PanelPresets.Opacity = shouldLock ? 0.45 : 1.0;
             }
+            if (CmbMonitorSelector != null)
+            {
+                CmbMonitorSelector.IsEnabled = !isLoading;
+            }
         }
 
         private DispatcherTimer CreateDebounceTimer(Action action)
@@ -298,6 +304,7 @@ namespace KtcMonitorControl
                 _ddcGate.Release();
             }
 
+            Log($"SetVcp(0x{code:X2}, {value}) -> ok={ok} (target={_ddcci.MonitorName}, dev={_ddcci.SelectedDeviceName})");
             SetStatus(ok ? doneStatus : $"{doneStatus} (DDC/CI failed)");
             return ok;
         }
@@ -1226,7 +1233,7 @@ namespace KtcMonitorControl
             await LoadForActiveTabAsync(forceReload: true, forceReEnumerate: !ready);
         }
 
-        private async Task LoadForActiveTabAsync(bool forceReload, bool forceReEnumerate)
+        private async Task LoadForActiveTabAsync(bool forceReload, bool forceReEnumerate, bool strictPreferred = false)
         {
             if (forceReload)
             {
@@ -1278,7 +1285,7 @@ namespace KtcMonitorControl
                     {
                         if (forceReEnumerate || !_ddcci.IsConnected)
                         {
-                            _ddcci.RefreshMonitors(ct, maxEnumAttempts: 3);
+                            _ddcci.RefreshMonitors(ct, maxEnumAttempts: 3, strictPreferred: strictPreferred);
                         }
                         return _ddcci.ReadFeatureKeys(missingKeys, _cachedState, ct);
                     }, ct);
@@ -1290,6 +1297,8 @@ namespace KtcMonitorControl
 
                 sw.Stop();
                 if (ct.IsCancellationRequested || myGen != _refreshGeneration) return;
+
+                RefreshMonitorSelectorUi();
 
                 if (data == null || !data.Connected)
                 {
@@ -1305,7 +1314,7 @@ namespace KtcMonitorControl
 
                 ApplyStateToUi(data, missingKeys);
 
-                Log($"Loaded {missingKeys.Count} feature(s) for tab '{_activeTab}' in {sw.ElapsedMilliseconds}ms ({data.DisplayModeStr}).");
+                Log($"Loaded {missingKeys.Count} feature(s) for tab '{_activeTab}' in {sw.ElapsedMilliseconds}ms ({data.DisplayModeStr}, winHdr={data.WindowsHdr}, br={data.Brightness}, hdr={data.Hdr}, prof={data.ProfMode}, preset={data.Preset}).");
                 SetStatus($"Ready — {data.DisplayModeStr} ({sw.ElapsedMilliseconds}ms)");
                 SetLoadingState(false);
             }
@@ -1320,6 +1329,56 @@ namespace KtcMonitorControl
                 SetLoadingState(false);
                 SetStatus($"Load error: {ex.Message}");
             }
+        }
+
+        private void RefreshMonitorSelectorUi()
+        {
+            if (CmbMonitorSelector == null) return;
+            var monitors = _ddcci.DetectedMonitors;
+            string? activeId = _ddcci.SelectedMonitorId;
+            string? activeDev = _ddcci.SelectedDeviceName;
+
+            _isUpdatingMonitorList = true;
+            try
+            {
+                CmbMonitorSelector.ItemsSource = monitors;
+                MonitorEntry? selected = null;
+                if (!string.IsNullOrEmpty(activeId))
+                {
+                    selected = monitors.FirstOrDefault(m => string.Equals(m.Id, activeId, StringComparison.OrdinalIgnoreCase));
+                }
+                if (selected == null && !string.IsNullOrEmpty(activeDev))
+                {
+                    selected = monitors.FirstOrDefault(m => m.IsCompatible && string.Equals(m.DeviceName, activeDev, StringComparison.OrdinalIgnoreCase));
+                }
+                if (selected == null && !string.IsNullOrEmpty(_settings.SelectedMonitorId))
+                {
+                    selected = monitors.FirstOrDefault(m => string.Equals(m.Id, _settings.SelectedMonitorId, StringComparison.OrdinalIgnoreCase));
+                }
+                CmbMonitorSelector.SelectedItem = selected;
+            }
+            finally
+            {
+                _isUpdatingMonitorList = false;
+            }
+        }
+
+        private async void CmbMonitorSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_isInitialized || _isUpdatingMonitorList || _dualModeSwitchInProgress) return;
+            if (CmbMonitorSelector.SelectedItem is not MonitorEntry entry || !entry.IsCompatible) return;
+
+            if (_ddcci.IsConnected && string.Equals(entry.Id, _ddcci.SelectedMonitorId, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _settings.SelectedMonitorId = entry.Id;
+            _settings.Save();
+            _ddcci.SetPreferredMonitor(entry.Id, entry.DeviceName);
+            _ddcci.InvalidateHandle();
+
+            Log($"User switched target monitor to: {entry.FriendlyName} ({entry.DeviceName}, id={entry.Id})");
+            SetStatus($"Switching to {entry.FriendlyName} ({entry.ShortDevice})...");
+            await LoadForActiveTabAsync(forceReload: true, forceReEnumerate: true, strictPreferred: true);
         }
 
         private void ApplyStateToUi(MonitorStateSnapshot data, ISet<string> updatedKeys)

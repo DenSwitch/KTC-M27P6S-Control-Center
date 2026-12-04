@@ -26,7 +26,7 @@ Built as a fast, rock-solid replacement for the official Electron-based KTC soft
 - **Native In-Process DDC/CI (~40–60ms per click):** Talks directly to Windows `dxva2.dll` using a persistent physical monitor handle with safe I2C pacing (`20–45ms`) and a cross-process mutex (`Local\KtcMonitorDdcciMutex`) shared with `ktc.exe`.
 - **Fast Lazy Loading & Auto-Discovered Favorites (~0.6s startup):** Starts on your **Favorites** tab and queries only the visible controls on demand; other categories load on first visit and stay cached. Any card tagged in XAML is automatically discovered in **App Settings → Favorites Selection**.
 - **Custom Editable Presets (`⚡ Presets`):** Create, edit, delete, or capture multi-setting profiles (e.g. *Gaming 320Hz*: `FHD 320Hz + DAC+ + Overdrive Advanced + Brightness 75% + Low Input Lag On` ↔ *Desktop 4K*). Handles **Dual-Mode DP PHY re-negotiation** automatically, waits for hardware `VCP 0xE5` confirmation, applies settings in hardware-safe order (modes → DAC → Brightness), and verifies/retries any register that didn't stick.
-- **Strict KTC-Only Monitor Binding:** Identifies the monitor via EDID PNP ID (`SKG27AE` / `MONITOR\SKG` / `MONITOR\KTC`) and KTC VCP `0xBD == 100`. Never touches secondary displays (e.g. Samsung/LG) even while the KTC temporarily disconnects during a Dual-Mode switch.
+- **Multi-Monitor Selector & Strict KTC-Only Binding:** Lists all connected displays with real EDID names (`M27P6S`, `M27P6`, etc.) and Windows display numbers (`DISPLAY1`, `DISPLAY2`…), lets you switch between multiple KTC/SKG monitors (`SKG27AE`, `SKG2774`, `MONITOR\SKG`, `MONITOR\KTC`), remembers your selection in `settings.json`, and keeps non-KTC displays disabled as *Unsupported*. Never touches secondary displays or jumps to another monitor during a Dual-Mode switch.
 - **Custom Saved Slider Values:** Save arbitrary custom quick-value pills on **Brightness**, **Contrast**, **Black Equalize**, **Sharpness**, and **Volume** (`+ Save` to add, right-click pill to remove).
 - **Live Scaler Telemetry & Header Badge:** Displays actual hardware scaler resolution & exact vertical refresh (`3840×2160 @ 160.34Hz`) alongside Windows display mode (toggleable in App Settings), plus **Monitor Usage Time** (`0xC0`), **Horizontal Frequency** (`0xAC`), **Power Control** (`Standby / Off`), and **Partial Resets**.
 - **Loading Lock / Command Queue Toggle:** Grays out and locks monitor controls while reading DDC/CI by default so you never click stale state — or disable in **App Settings** to keep controls active and queue commands.
@@ -53,6 +53,14 @@ Built as a fast, rock-solid replacement for the official Electron-based KTC soft
 - **CLI:** Use `KtcControl-App\ktc.exe` from PowerShell, batch scripts, AutoHotkey, or StreamDeck:
 
 ```powershell
+# List all connected monitors and compatibility status
+.\ktc.exe --list
+.\ktc.exe --list --json
+
+# Target a specific KTC monitor in multi-monitor setups (1-based index, name, or DISPLAYn)
+.\ktc.exe -m M27P6S -s
+.\ktc.exe -m 3 -b 50
+
 # Print current status (human-readable or JSON)
 .\ktc.exe -s
 .\ktc.exe -s --json
@@ -103,6 +111,7 @@ All GUI preferences, custom presets, favorites, and saved slider pills are store
   "ShowPresetsInFavorites": true,
   "HideWindowsModeInHeader": false,
   "EnableDiagnosticLogging": false,
+  "SelectedMonitorId": null,
   "FavoriteIds": [
     "brightness",
     "dualmode",
@@ -148,7 +157,7 @@ Mapped by decoding V8 SMI constants from KTC's official `vcp.jsc` bytecode and s
 |---|---:|---:|---|---|
 | **Brightness** | `0x10` | 16 | `0 – 100` | Standard VCP luminance |
 | **Contrast** | `0x12` | 18 | `0 – 100` | Standard VCP contrast |
-| **Black Equalize** | `0x2E` | 46 | `0 – 100` | Shadow detail booster |
+| **Black Equalize** | `0x2E` | 46 | `0 – 100` (step 5) | Shadow detail booster |
 | **Sharpness** | `0x87` | 135 | `0 – 10` | Displayed ×10 (`0% – 100%`) |
 | **Preset Mode** | `0xDC` | 220 | `1`=Standard, `2`=Movie, `3`=Reader, `4`=RTS, `5`=FPS 1, `6`=FPS 2, `7`=Player 1, `8`=Player 2, `9`=Player 3 | Picture presets |
 | **Aspect Ratio** | `0xDB` | 219 | `0`=Full, `1`=16:9, `2`=4:3 | Hardware scaling |
