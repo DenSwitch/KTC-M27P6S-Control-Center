@@ -21,7 +21,7 @@ Macro photos captured on a KTC M27P6S (`M270QAN07.SXO`) displaying the [`tools/t
 
 | Method | Refresh Rate | Desktop & Aspect | Added Latency | Monitor Writes | Notes |
 |---|---|---|---|---|---|
-| **1. Volatile `SC_BK23_16 = 0x00` (`ktc_hsp_integer.ps1`)** | **Full `320 Hz`** | Native `1920 × 1080` (`16:9`) | **0 ms** | **1 byte in volatile RAM** (zero flash) | Best overall; G-Sync/HDR intact; resets on mode switch / power cycle |
+| **1. Volatile `SC_BK23_16 = 0x00` (`ktc_hsp_integer.ps1`)** | **Full `320 Hz`** | Native `1920 × 1080` (`16:9`) | **0 ms** | **1 byte in volatile RAM** (zero flash) | Best overall; resets on mode switch / power cycle |
 | **2. `1920 × 1080` Desktop → `3840 × 1080` Active (GPU Scaling)** | `240 Hz` (DP 1.4 no DSC) / `320 Hz` (HDMI 2.1 or DSC EDID) | Native `1920 × 1080` (`16:9`) | `<0.2 ms` | **Zero** | Safe inline GPU scanout scaling; slightly softer than strict NN |
 | **3. `3840 × 1080` Wire Mode + `2×1` Nearest Neighbor** | `240 Hz` (DP 1.4 no DSC) / `320 Hz` (HDMI 2.1 or DSC EDID) | `3840 × 1080` (`32:9` framebuffer) | Capture lag (1–2 frames) | **Zero** | Macro-verified pixel-exact `2×2` blocks via Lossless Scaling (per-window) |
 
