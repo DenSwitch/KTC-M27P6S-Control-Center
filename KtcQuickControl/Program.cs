@@ -219,6 +219,7 @@ namespace KtcCli
         private const byte VCP_ADAPTIVE_SYNC = 0xCF;
         private const byte VCP_TIMER = 175; // 0xAF: 0=Off, 1=15m, 2=30m, 3=45m, 4=60m, 5=90m, 6=00:00
         private const byte VCP_CROSSHAIR = 216; // 0xD8: 0=Off, 1..10
+        private const byte VCP_AI_CROSSHAIR = 0xF8; // 0=Off, 1, 2 (EUR-1.0.2+)
         private const byte VCP_FPS_DISPLAY = 228; // 0xE4: 0=Off, 1=On
         private const byte VCP_GAME_ASSIST = 216; // Compatibility alias
         private const byte VCP_KVM = 0xD9;
@@ -232,10 +233,15 @@ namespace KtcCli
         private const byte VCP_RGB_LIGHT = 0xD1;
         private const byte VCP_DUAL_MODE = 0xE5;
         private const byte VCP_LED_INDICATOR = 0xEA;
-        private const byte VCP_SMART_UNIFORMITY = 0xED;
-        private const byte VCP_USB_SLEEP = 0xF3;
+        private const byte VCP_DCR = 0xF3;       // 0=Off, 1=On (Dynamic Contrast Ratio)
+        private const byte VCP_USB_SLEEP = 0xF0; // 0..2 (USB Sleep Power, EUR-1.0.2+)
         private const byte VCP_LOCAL_DIMMING = 0xF4;
         private const byte VCP_LOW_BLUE_LIGHT = 0xFB;
+
+        // 1-Shot Color Calibration Resets (write 1 -> resets all channels to 50)
+        private const byte VCP_RESET_USER_RGB = 0x0A;
+        private const byte VCP_RESET_HUE = 0xEC;
+        private const byte VCP_RESET_SAT = 0xCE;
 
         // 6-Axis Hue
         private const byte VCP_HUE_RED = 155; // 0x9B
@@ -255,7 +261,7 @@ namespace KtcCli
 
         static void Main(string[] args)
         {
-            if (args.Length == 0)
+            if (args.Length == 0 || args.Any(a => a is "-h" or "--help" or "/?"))
             {
                 PrintHelp();
                 return;
@@ -267,6 +273,26 @@ namespace KtcCli
                 if (args[i] == "--gui" || args[i] == "-g")
                 {
                     LaunchGui();
+                    return;
+                }
+            }
+
+            // Standalone raw-I2C FHD 320Hz 2x2 Integer Scaling command (uses its own shared mutex lock)
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i].Equals("--fhd-integer", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    string mode = args[i + 1].ToLowerInvariant();
+                    var hsp = new KtcMonitorControl.HspScalingService();
+                    var res = mode switch
+                    {
+                        "on" or "1" or "enable" => hsp.SetIntegerScaling(true),
+                        "off" or "0" or "disable" => hsp.SetIntegerScaling(false),
+                        _ => hsp.GetStatus()
+                    };
+                    string vendor = string.IsNullOrEmpty(res.VendorName) ? "" : $" [{res.VendorName}]";
+                    Console.WriteLine($"FHD 320Hz 2x2 Integer Scaling{vendor}: {res.Status} — {res.Message}");
+                    Environment.ExitCode = res.Success ? 0 : 1;
                     return;
                 }
             }
@@ -471,9 +497,21 @@ namespace KtcCli
                                 }
                                 else
                                 {
-                                    dmVal = (v == "fhd" || v == "320" || v == "1") ? 1u : 0u;
+                                    dmVal = v switch
+                                    {
+                                        "fhd" or "320" or "1" => 1u,
+                                        "24.5" or "crop" or "2" => 2u,
+                                        _ => 0u
+                                    };
                                 }
-                                string modeName = dmVal == 1 ? "FHD @ 320Hz" : "4K @ 160Hz";
+                                if (dmVal == 2 &&
+                                    !GetVcpSafe(hMon, VCP_USB_SLEEP, out _, attempts: 1) &&
+                                    !GetVcpSafe(hMon, VCP_AI_CROSSHAIR, out _, attempts: 1))
+                                {
+                                    if (!jsonRequested) Console.WriteLine("Dual-Mode 24.5\" Crop (0xE5=2): Blocked on this firmware (requires FW EUR-1.0.2; causes black screen on EUR-1.0.1).");
+                                    break;
+                                }
+                                string modeName = dmVal switch { 1 => "FHD @ 320Hz", 2 => "24.5\" Crop (EUR-1.0.2, untested)", _ => "4K @ 160Hz" };
                                 if (!jsonRequested) Console.WriteLine($"Switching Dual-Mode to {modeName} (monitor reinitializing ~4-5s)...");
                                 bool ok = SetVcpSafe(hMon, VCP_DUAL_MODE, dmVal);
                                 if (!jsonRequested) Console.WriteLine($"Dual-Mode: {modeName} {(ok ? "[OK]" : "[FAILED]")}");
@@ -521,13 +559,68 @@ namespace KtcCli
                             }
                             break;
 
-                        case "--uniformity":
+                        case "--dcr":
                             if (i + 1 < args.Length)
                             {
                                 string v = args[++i].ToLowerInvariant();
-                                uint uVal = (v == "1" || v == "on" || v == "enable") ? 1u : 0u;
-                                bool ok = SetVcpSafe(hMon, VCP_SMART_UNIFORMITY, uVal);
-                                if (!jsonRequested) Console.WriteLine($"Smart Uniformity: {(uVal == 1 ? "On" : "Off")} {(ok ? "[OK]" : "[FAILED]")}");
+                                uint dcrVal = (v == "1" || v == "on" || v == "enable") ? 1u : 0u;
+                                bool ok = SetVcpSafe(hMon, VCP_DCR, dcrVal);
+                                if (!jsonRequested) Console.WriteLine($"DCR: {(dcrVal == 1 ? "On" : "Off")} {(ok ? "[OK]" : "[FAILED]")}");
+                            }
+                            break;
+
+                        case "--aicrosshair":
+                            if (i + 1 < args.Length)
+                            {
+                                string v = args[++i].ToLowerInvariant();
+                                uint aiVal = v switch
+                                {
+                                    "off" or "0" => 0,
+                                    "1" or "mode1" or "on" => 1,
+                                    "2" or "mode2" => 2,
+                                    _ => uint.TryParse(v, out uint p) ? Math.Clamp(p, 0u, 2u) : 0u
+                                };
+                                if (!GetVcpSafe(hMon, VCP_AI_CROSSHAIR, out _, attempts: 1))
+                                {
+                                    if (!jsonRequested) Console.WriteLine("AI Crosshair (0xF8): Unsupported on this firmware (requires FW EUR-1.0.2, untested).");
+                                }
+                                else
+                                {
+                                    bool ok = SetVcpSafe(hMon, VCP_AI_CROSSHAIR, aiVal);
+                                    string name = aiVal == 0 ? "Off" : $"Mode {aiVal}";
+                                    if (!jsonRequested) Console.WriteLine($"AI Crosshair: {name} {(ok ? "[OK]" : "[FAILED]")}");
+                                }
+                            }
+                            break;
+
+                        case "--reset-rgb":
+                            {
+                                bool ok = ResetUserRgbWithFallback(hMon);
+                                if (!jsonRequested) Console.WriteLine($"Reset User RGB (50): {(ok ? "[OK]" : "[FAILED]")}");
+                            }
+                            break;
+
+                        case "--reset-hue":
+                            {
+                                bool ok = ResetHueWithFallback(hMon);
+                                if (!jsonRequested) Console.WriteLine($"Reset 6-Axis Hue (50): {(ok ? "[OK]" : "[FAILED]")}");
+                            }
+                            break;
+
+                        case "--reset-sat":
+                            {
+                                bool ok = ResetSatWithFallback(hMon);
+                                if (!jsonRequested) Console.WriteLine($"Reset 6-Axis Saturation (50): {(ok ? "[OK]" : "[FAILED]")}");
+                            }
+                            break;
+
+                        case "--reset-color-all":
+                            {
+                                bool okRgb = ResetUserRgbWithFallback(hMon);
+                                bool okHue = ResetHueWithFallback(hMon);
+                                bool okSat = ResetSatWithFallback(hMon);
+                                bool okAll = okRgb && okHue && okSat;
+                                if (!jsonRequested) Console.WriteLine($"Reset All Color Calibration (RGB/Hue/Sat -> 50): {(okAll ? "[OK]" : "[PARTIAL/FAILED]")}");
                             }
                             break;
 
@@ -593,10 +686,11 @@ namespace KtcCli
                                     "magenta" or "6" => 6,
                                     "cyan" or "7" => 7,
                                     "white" or "8" => 8,
+                                    "mode9" or "9" => 9,
                                     _ => uint.TryParse(v, out uint p) ? p : 0
                                 };
                                 bool ok = SetVcpSafe(hMon, VCP_RGB_LIGHT, rgbVal);
-                                string name = rgbVal switch { 0 => "Off", 1 => "Breathing", 2 => "Red", 3 => "Green", 4 => "Blue", 5 => "Yellow", 6 => "Magenta", 7 => "Cyan", 8 => "White", _ => $"{rgbVal}" };
+                                string name = rgbVal switch { 0 => "Off", 1 => "Breathing", 2 => "Red", 3 => "Green", 4 => "Blue", 5 => "Yellow", 6 => "Magenta", 7 => "Cyan", 8 => "White", 9 => "Mode 9 (EUR-1.0.2, untested)", _ => $"{rgbVal}" };
                                 if (!jsonRequested) Console.WriteLine($"RGB Light: {name} {(ok ? "[OK]" : "[FAILED]")}");
                             }
                             break;
@@ -605,29 +699,30 @@ namespace KtcCli
                             if (i + 1 < args.Length)
                             {
                                 string v = args[++i].ToLowerInvariant();
-                                uint sleepVal = (v == "1" || v == "on" || v == "enable") ? 1u : 0u;
-                                bool ok = SetVcpSafe(hMon, VCP_USB_SLEEP, sleepVal);
-                                if (!jsonRequested) Console.WriteLine($"USB Sleep Power: {(sleepVal == 1 ? "On" : "Off")} {(ok ? "[OK]" : "[FAILED]")}");
+                                uint sleepVal = v switch
+                                {
+                                    "off" or "0" => 0,
+                                    "1" or "on" or "mode1" => 1,
+                                    "2" or "mode2" => 2,
+                                    _ => uint.TryParse(v, out uint p) ? Math.Clamp(p, 0u, 2u) : 0u
+                                };
+                                if (!GetVcpSafe(hMon, VCP_USB_SLEEP, out _, attempts: 1))
+                                {
+                                    if (!jsonRequested) Console.WriteLine("USB Sleep Power (0xF0): Unsupported on this firmware (requires FW EUR-1.0.2, untested).");
+                                }
+                                else
+                                {
+                                    bool ok = SetVcpSafe(hMon, VCP_USB_SLEEP, sleepVal);
+                                    string name = sleepVal == 0 ? "Off" : $"Mode {sleepVal}";
+                                    if (!jsonRequested) Console.WriteLine($"USB Sleep Power: {name} {(ok ? "[OK]" : "[FAILED]")}");
+                                }
                             }
                             break;
 
                         case "--input":
-                            if (i + 1 < args.Length)
-                            {
-                                string v = args[++i].ToLowerInvariant();
-                                uint inpVal = v switch
-                                {
-                                    "auto" or "0" => 0,
-                                    "dp" or "displayport" or "15" => 15,
-                                    "hdmi1" or "17" => 17,
-                                    "hdmi2" or "18" => 18,
-                                    "typec" or "usbc" or "c" or "16" => 16,
-                                    _ => 15
-                                };
-                                bool ok = SetVcpSafe(hMon, VCP_INPUT_SOURCE, inpVal);
-                                string name = inpVal switch { 15 => "DisplayPort", 17 => "HDMI 1", 18 => "HDMI 2", 16 => "USB-C", 0 => "Auto", _ => $"{inpVal}" };
-                                if (!jsonRequested) Console.WriteLine($"Input Source: {name} {(ok ? "[OK]" : "[FAILED]")}");
-                            }
+                            if (i + 1 < args.Length) i++;
+                            if (!jsonRequested) Console.WriteLine("Input switching via DDC/CI is disabled (known M27P6S firmware bug in VCP 0x60 SET; use physical OSD).");
+                            Environment.ExitCode = 1;
                             break;
 
                         case "--led":
@@ -791,7 +886,7 @@ namespace KtcCli
                                 string v = args[++i].ToLowerInvariant();
                                 uint ctVal = v switch
                                 {
-                                    "preset" or "0" => 0,
+                                    "preset" or "5" or "0" => 5,
                                     "normal" or "1" => 1,
                                     "warm" or "2" => 2,
                                     "cool" or "cold" or "3" => 3,
@@ -799,7 +894,7 @@ namespace KtcCli
                                     _ => uint.TryParse(v, out uint parsed) ? parsed : 1
                                 };
                                 bool ok = SetVcpSafe(hMon, VCP_COLOR_TEMP, ctVal);
-                                string name = ctVal switch { 0 => "Preset", 1 => "Normal", 2 => "Warm", 3 => "Cool", 4 => "User", _ => $"{ctVal}" };
+                                string name = ctVal switch { 0 or 5 => "Preset", 1 => "Normal", 2 => "Warm", 3 => "Cool", 4 => "User", _ => $"{ctVal}" };
                                 if (!jsonRequested) Console.WriteLine($"Color Temperature: {name} {(ok ? "[OK]" : "[FAILED]")}");
                             }
                             break;
@@ -1060,10 +1155,12 @@ namespace KtcCli
 
             // 3. Gaming Setup
             uint sync = 0, od = 0, timer = 0, crosshair = 0, fps = 0, lag = 0, dac = 0;
+            uint? aiCrosshair = null;
             if (GetVcpSafe(hMon, VCP_ADAPTIVE_SYNC, out uint syncVal)) sync = syncVal;
             if (GetVcpSafe(hMon, VCP_OVERDRIVE, out uint odVal)) od = odVal;
             if (GetVcpSafe(hMon, VCP_TIMER, out uint timerVal)) timer = timerVal;
             if (GetVcpSafe(hMon, VCP_CROSSHAIR, out uint crossVal)) crosshair = crossVal;
+            if (GetVcpSafe(hMon, VCP_AI_CROSSHAIR, out uint aiCrossVal, attempts: 1)) aiCrosshair = aiCrossVal;
             if (GetVcpSafe(hMon, VCP_FPS_DISPLAY, out uint fpsVal)) fps = fpsVal;
             if (GetVcpSafe(hMon, VCP_LOW_INPUT_LAG, out uint lagVal)) lag = lagVal;
             if (GetVcpSafe(hMon, VCP_DAC_MPRT, out uint dacVal)) dac = dacVal;
@@ -1073,9 +1170,9 @@ namespace KtcCli
             GetVcpSafe(hMon, VCP_RGB_LIGHT, out uint rgb);
             GetVcpSafe(hMon, VCP_LOCAL_DIMMING, out uint ld);
             GetVcpSafe(hMon, VCP_KVM, out uint kvm);
-            GetVcpSafe(hMon, VCP_USB_SLEEP, out uint sleep);
+            GetVcpSafe(hMon, VCP_DCR, out uint dcr);
+            uint? usbSleep = GetVcpSafe(hMon, VCP_USB_SLEEP, out uint sleepVal, attempts: 1) ? sleepVal : null;
             GetVcpSafe(hMon, VCP_DUAL_MODE, out uint dm);
-            GetVcpSafe(hMon, VCP_SMART_UNIFORMITY, out uint uni);
             GetVcpSafe(hMon, VCP_DSC, out uint dsc);
 
             // 5. Input & 6. System
@@ -1084,7 +1181,7 @@ namespace KtcCli
             GetVcpSafe(hMon, VCP_VOLUME, out uint vol);
             GetVcpSafe(hMon, VCP_AUDIO_MUTE, out uint mute);
 
-            var dict = new Dictionary<string, object>
+            var dict = new Dictionary<string, object?>
             {
                 ["connected"] = true,
                 ["monitorName"] = name,
@@ -1133,6 +1230,7 @@ namespace KtcCli
                 ["overdrive"] = od,
                 ["timer"] = timer,
                 ["crosshair"] = crosshair,
+                ["aiCrosshair"] = aiCrosshair,
                 ["fpsCounter"] = fps,
                 ["gameAssist"] = crosshair,
                 ["lowInputLag"] = lag,
@@ -1143,9 +1241,9 @@ namespace KtcCli
                 ["rgbLight"] = rgb,
                 ["localDimming"] = ld,
                 ["kvm"] = kvm,
-                ["usbSleep"] = sleep,
+                ["dcr"] = dcr,
+                ["usbSleep"] = usbSleep,
                 ["dualMode"] = dm,
-                ["smartUniformity"] = uni,
                 ["dsc"] = dsc,
 
                 // Input & System
@@ -1182,12 +1280,20 @@ namespace KtcCli
             }
             if (GetVcpSafe(hMon, VCP_TIMER, out uint timer))
             {
-                string tStr = timer switch { 0 => "Off", 1 => "15:00", 2 => "30:00", 3 => "45:00", 4 => "60:00", 5 => "75:00", 6 => "90:00", _ => $"{timer}" };
+                string tStr = timer switch { 0 => "Off", 1 => "15:00", 2 => "30:00", 3 => "45:00", 4 => "60:00", 5 => "90:00", 6 => "00:00", _ => $"{timer}" };
                 Console.WriteLine($"  Game Timer          (0xAF): {timer} ({tStr})");
             }
             if (GetVcpSafe(hMon, VCP_CROSSHAIR, out uint cross))
             {
                 Console.WriteLine($"  Crosshair           (0xD8): {cross} ({(cross == 0 ? "Off" : $"Reticle {cross}")})");
+            }
+            if (GetVcpSafe(hMon, VCP_AI_CROSSHAIR, out uint aiCross, attempts: 1))
+            {
+                Console.WriteLine($"  AI Crosshair        (0xF8): {aiCross} ({(aiCross == 0 ? "Off" : $"Mode {aiCross}")})");
+            }
+            else
+            {
+                Console.WriteLine("  AI Crosshair        (0xF8): Unsupported (requires FW EUR-1.0.2, untested)");
             }
             if (GetVcpSafe(hMon, VCP_FPS_DISPLAY, out uint fps))
             {
@@ -1202,7 +1308,7 @@ namespace KtcCli
             Console.WriteLine("\n--- Advanced Settings ---");
             if (GetVcpSafe(hMon, VCP_DUAL_MODE, out uint dm))
             {
-                string dmStr = dm == 1 ? "FHD @ 320Hz" : "4K @ 160Hz";
+                string dmStr = dm switch { 0 => "4K @ 160Hz", 1 => "FHD @ 320Hz", 2 => "24.5\" Crop (EUR-1.0.2, untested)", _ => $"{dm}" };
                 Console.WriteLine($"  Dual-Mode           (0xE5): {dm} ({dmStr})");
             }
             if (GetVcpSafe(hMon, VCP_LOCAL_DIMMING, out uint ld))
@@ -1210,30 +1316,36 @@ namespace KtcCli
                 string ldStr = ld switch { 0 => "Off", 1 => "Auto", 4 => "Low", 2 => "Standard", 3 => "High", _ => $"{ld}" };
                 Console.WriteLine($"  Local Dimming       (0xF4): {ld} ({ldStr})");
             }
-            if (GetVcpSafe(hMon, VCP_SMART_UNIFORMITY, out uint uni))
-            {
-                Console.WriteLine($"  Smart Uniformity    (0xED): {uni} ({(uni == 1 ? "On" : "Off")})");
-            }
             if (GetVcpSafe(hMon, VCP_DSC, out uint dsc))
             {
                 Console.WriteLine($"  DSC Compression     (0xDA): {dsc} ({(dsc == 1 ? "On" : "Off")})");
             }
             if (GetVcpSafe(hMon, VCP_HDR, out uint hdr))
             {
-                Console.WriteLine($"  HDR                 (0xDD): {hdr} ({(hdr >= 1 ? "Display HDR" : "Off")})");
+                string hdrStr = hdr switch { 0 => "Off", 1 => "Display HDR", 2 => "HDR Game", 3 => "HDR Cinema", 4 => "HDR 600", _ => $"{hdr}" };
+                Console.WriteLine($"  HDR                 (0xE9): {hdr} ({hdrStr})");
             }
             if (GetVcpSafe(hMon, VCP_KVM, out uint kvm))
             {
-                string kvmStr = kvm switch { 1 => "Auto", 2 => "USB-B", 3 => "USB-C", _ => $"{kvm}" };
+                string kvmStr = kvm switch { 0 => "Off", 1 => "Auto", 2 => "USB UP", 3 => "Type-C USB 2.0", _ => $"{kvm}" };
                 Console.WriteLine($"  KVM                 (0xD9): {kvm} ({kvmStr})");
             }
             if (GetVcpSafe(hMon, VCP_RGB_LIGHT, out uint rgb))
             {
-                Console.WriteLine($"  RGB Light           (0xE3): {rgb} ({(rgb == 1 ? "On" : "Off")})");
+                string rgbStr = rgb switch { 0 => "Off", 1 => "Breathing", 2 => "Red", 3 => "Green", 4 => "Blue", 5 => "Yellow", 6 => "Magenta", 7 => "Cyan", 8 => "White", 9 => "Rainbow (EUR-1.0.2, untested)", _ => $"{rgb}" };
+                Console.WriteLine($"  RGB Light           (0xD1): {rgb} ({rgbStr})");
             }
-            if (GetVcpSafe(hMon, VCP_USB_SLEEP, out uint sleep))
+            if (GetVcpSafe(hMon, VCP_DCR, out uint dcr))
             {
-                Console.WriteLine($"  USB Sleep Power     (0xF3): {sleep} ({(sleep == 1 ? "On" : "Off")})");
+                Console.WriteLine($"  DCR                 (0xF3): {dcr} ({(dcr == 1 ? "On" : "Off")})");
+            }
+            if (GetVcpSafe(hMon, VCP_USB_SLEEP, out uint sleep, attempts: 1))
+            {
+                Console.WriteLine($"  USB Sleep Power     (0xF0): {sleep} ({(sleep == 0 ? "Off" : $"Mode {sleep}")})");
+            }
+            else
+            {
+                Console.WriteLine("  USB Sleep Power     (0xF0): Unsupported (requires FW EUR-1.0.2, untested)");
             }
 
             // Display & System
@@ -1251,7 +1363,7 @@ namespace KtcCli
             Console.WriteLine("\n--- Color ---");
             if (GetVcpSafe(hMon, VCP_COLOR_TEMP, out uint colTemp))
             {
-                string ctStr = colTemp switch { 0 => "Preset", 1 => "Normal", 2 => "Warm", 3 => "Cool", 4 => "User", _ => $"{colTemp}" };
+                string ctStr = colTemp switch { 0 or 5 => "Preset", 1 => "Normal", 2 => "Warm", 3 => "Cool", 4 => "User", _ => $"{colTemp}" };
                 Console.WriteLine($"  Color Temperature   (0x14): {colTemp} ({ctStr})");
             }
             if (GetVcpSafe(hMon, VCP_COLOR_TEMP_RED, out uint ur))
@@ -1270,13 +1382,13 @@ namespace KtcCli
             if (GetVcpSafe(hMon, VCP_COLOR_RANGE, out uint cr))
             {
                 string crStr = cr switch { 0 => "Auto", 1 => "Full Range", 2 => "Limited Range", _ => $"{cr}" };
-                Console.WriteLine($"  Color Range         (0xF5): {cr} ({crStr})");
+                Console.WriteLine($"  Color Range         (0xF2): {cr} ({crStr})");
             }
 
             if (GetVcpSafe(hMon, VCP_INPUT_SOURCE, out uint inp))
             {
-                string inpStr = inp switch { 15 => "DisplayPort", 17 => "HDMI 1", 18 => "HDMI 2", 16 => "USB-C", 0 => "Auto", _ => $"{inp}" };
-                Console.WriteLine($"\n--- Input & System ---\n  Input Source        (0x60): {inp} ({inpStr})");
+                string inpStr = inp switch { 15 => "DisplayPort", 16 => "USB-C", 17 => "HDMI 1", 18 => "HDMI 2", _ => $"{inp}" };
+                Console.WriteLine($"\n--- Input & System ---\n  Input Source        (0x60): {inp} ({inpStr}, read-only)");
             }
             if (GetVcpSafe(hMon, VCP_LED_INDICATOR, out uint led))
                 Console.WriteLine($"  LED Indicator       (0xEA): {led} ({(led == 1 ? "On" : "Off")})");
@@ -1298,27 +1410,34 @@ namespace KtcCli
             Console.WriteLine("  -od, --overdrive <mode>      Set Overdrive: off|0, std|1, adv|2, ultra|3, dynamic|4");
             Console.WriteLine("  --dac, --mprt <mode>         Set Dynamic Clarity: off|0, dac+|1, dacpro|2, toggle");
             Console.WriteLine("  --sync, --adaptivesync <val> Set Adaptive-Sync: on|1, off|0");
-            Console.WriteLine("  --timer <mode>               Set Game Timer: off|0, 15|1, 30|2, 45|3, 60|4, 75|5, 90|6");
+            Console.WriteLine("  --timer <mode>               Set Game Timer: off|0, 15|1, 30|2, 45|3, 60|4, 90|5, 00:00|6");
             Console.WriteLine("  --crosshair <mode>           Set Crosshair: off|0, 1..10");
+            Console.WriteLine("  --assist <mode>              Legacy alias for --crosshair (deprecated)");
+            Console.WriteLine("  --aicrosshair <mode>         Set AI Crosshair (EUR-1.0.2, untested): off|0, 1, 2");
             Console.WriteLine("  --fps <val>                  Set FPS Counter: on|1, off|0");
             Console.WriteLine("  --lag, --lowinputlag <val>   Set Low Input Lag: on|1, off|0");
             Console.WriteLine("\nAdvanced Settings:");
-            Console.WriteLine("  -dm, --dualmode <mode>       Set Dual-Mode: 4k|0, fhd|1, toggle");
+            Console.WriteLine("  -dm, --dualmode <mode>       Set Dual-Mode: 4k|0, fhd|1, 24.5|2 (EUR-1.0.2, untested), toggle");
+            Console.WriteLine("  --fhd-integer <mode>         Crisp 2x2 Integer Scaling in FHD 320Hz (NVAPI/ADL2/IGCL): status|on|off");
             Console.WriteLine("  -ld, --localdimming <mode>   Set Local Dimming: off|0, auto|1, low|4, std|2, high|3");
-            Console.WriteLine("  --uniformity <val>           Set Smart Uniformity: on|1, off|0");
             Console.WriteLine("  --dsc <val>                  Set DSC: on|1, off|0");
-            Console.WriteLine("  --hdr <val>                  Set HDR: on|1, off|0");
-            Console.WriteLine("  --kvm <mode>                 Set KVM: auto|1, usbb|2, usbc|3");
-            Console.WriteLine("  --rgb <val>                  Set RGB Light: on|1, off|0");
-            Console.WriteLine("  --usbsleep <val>             Set USB Sleep Power: on|1, off|0");
+            Console.WriteLine("  --hdr <val>                  Set HDR: off|0, display|1, game|2, cinema|3, 600|4");
+            Console.WriteLine("  --kvm <mode>                 Set KVM: off|0, auto|1, usbup|2, typec|3");
+            Console.WriteLine("  --rgb <val>                  Set RGB Light: off|0, breathing|1, red|2..white|8, mode9|9 (EUR-1.0.2, untested)");
+            Console.WriteLine("  --dcr <val>                  Set DCR (Dynamic Contrast): on|1, off|0");
+            Console.WriteLine("  --usbsleep <val>             Set USB Sleep Power (EUR-1.0.2, untested): off|0, 1, 2");
             Console.WriteLine("\nColor Settings:");
-            Console.WriteLine("  --colortemp <mode>           Set Color Temp: preset|0, normal|1, warm|2, cool|3, user|4");
+            Console.WriteLine("  --colortemp <mode>           Set Color Temp: preset|5, normal|1, warm|2, cool|3, user|4");
             Console.WriteLine("  --userred <0-100>            Set User Color Temp Red channel (0-100)");
             Console.WriteLine("  --usergreen <0-100>          Set User Color Temp Green channel (0-100)");
             Console.WriteLine("  --userblue <0-100>           Set User Color Temp Blue channel (0-100)");
             Console.WriteLine("  --gamma <mode>               Set Gamma: off|0, 1.8|1, 2.0|2, 2.2|3, 2.4|4");
             Console.WriteLine("  --hue <channel> <0-100>      Set 6-Axis Hue (red, green, blue, cyan, magenta, yellow)");
             Console.WriteLine("  --sat <channel> <0-100>      Set 6-Axis Saturation (red, green, blue, cyan, magenta, yellow)");
+            Console.WriteLine("  --reset-rgb                  Reset User RGB channels to 50 (1-shot 0x0A + fallback)");
+            Console.WriteLine("  --reset-hue                  Reset 6-Axis Hue channels to 50 (1-shot 0xEC + fallback)");
+            Console.WriteLine("  --reset-sat                  Reset 6-Axis Saturation channels to 50 (1-shot 0xCE + fallback)");
+            Console.WriteLine("  --reset-color-all            Reset User RGB, 6-Axis Hue, and 6-Axis Saturation to 50");
             Console.WriteLine("  --lowblue <0-100>            Set Low Blue Light percentage (0, 25, 50, 75, 100)");
             Console.WriteLine("  --colorrange <mode>          Set Color Range: auto|0, full|1, limited|2");
             Console.WriteLine("\nDisplay & System:");
@@ -1326,7 +1445,10 @@ namespace KtcCli
             Console.WriteLine("  -c, --contrast <0-100>       Set contrast percentage");
             Console.WriteLine("  --blackeq <0-100>            Set Black Equalize");
             Console.WriteLine("  --sharpness <0-10>           Set Sharpness (0=0%, 5=50%, 10=100%)");
-            Console.WriteLine("  --input <source>             Set Input: dp|15, hdmi1|17, hdmi2|18, typec|16, auto|0");
+            Console.WriteLine("  --preset <mode>              Set Preset Mode: standard|1, movie|2, reader|3, rts|4, fps1|5, fps2|6, player1|7, player2|8, player3|9");
+            Console.WriteLine("  --aspect <mode>              Set Aspect Ratio: full|0, 16:9|1, 4:3|2");
+            Console.WriteLine("  --prof, --colorspace <mode>  Set Professional Mode: native|0, srgb|1, dcip3|2, adobergb|3, bt2020|4");
+            Console.WriteLine("  --input <source>             Disabled (read-only in -s; VCP 0x60 SET crashes M27P6S firmware)");
             Console.WriteLine("  --led <val>                  Set LED Indicator: on|1, off|0");
             Console.WriteLine("  --volume <0-100>             Set audio volume");
             Console.WriteLine("  --mute <on|off|toggle>       Set audio mute");
@@ -1335,12 +1457,13 @@ namespace KtcCli
             Console.WriteLine("  --list, --list-monitors      List all connected displays and compatibility status");
             Console.WriteLine("  -m, --monitor <idx|name>     Target a specific KTC monitor (1-based index, DISPLAYn, or name)");
             Console.WriteLine("  -g, --gui                    Launch Graphical User Interface");
+            Console.WriteLine("  -h, --help                   Show this help message");
             Console.WriteLine("\nExamples:");
             Console.WriteLine("  ktc.exe -s");
             Console.WriteLine("  ktc.exe -s --json");
             Console.WriteLine("  ktc.exe -od adv -ld high");
             Console.WriteLine("  ktc.exe -dm fhd");
-            Console.WriteLine("  ktc.exe --uniformity on");
+            Console.WriteLine("  ktc.exe --reset-color-all");
             Console.WriteLine("  ktc.exe -b 40 -c 50");
         }
 
@@ -1637,6 +1760,42 @@ namespace KtcCli
                 if (attempt + 1 < attempts) Thread.Sleep(35);
             }
             return false;
+        }
+
+        private static bool ResetUserRgbWithFallback(IntPtr hMon)
+        {
+            if (SetVcpSafe(hMon, VCP_RESET_USER_RGB, 1)) return true;
+            bool ok = true;
+            ok &= SetVcpSafe(hMon, VCP_COLOR_TEMP_RED, 50);
+            ok &= SetVcpSafe(hMon, VCP_COLOR_TEMP_GREEN, 50);
+            ok &= SetVcpSafe(hMon, VCP_COLOR_TEMP_BLUE, 50);
+            return ok;
+        }
+
+        private static bool ResetHueWithFallback(IntPtr hMon)
+        {
+            if (SetVcpSafe(hMon, VCP_RESET_HUE, 1)) return true;
+            bool ok = true;
+            ok &= SetVcpSafe(hMon, VCP_HUE_RED, 50);
+            ok &= SetVcpSafe(hMon, VCP_HUE_GREEN, 50);
+            ok &= SetVcpSafe(hMon, VCP_HUE_BLUE, 50);
+            ok &= SetVcpSafe(hMon, VCP_HUE_CYAN, 50);
+            ok &= SetVcpSafe(hMon, VCP_HUE_MAGENTA, 50);
+            ok &= SetVcpSafe(hMon, VCP_HUE_YELLOW, 50);
+            return ok;
+        }
+
+        private static bool ResetSatWithFallback(IntPtr hMon)
+        {
+            if (SetVcpSafe(hMon, VCP_RESET_SAT, 1)) return true;
+            bool ok = true;
+            ok &= SetVcpSafe(hMon, VCP_SAT_RED, 50);
+            ok &= SetVcpSafe(hMon, VCP_SAT_GREEN, 50);
+            ok &= SetVcpSafe(hMon, VCP_SAT_BLUE, 50);
+            ok &= SetVcpSafe(hMon, VCP_SAT_CYAN, 50);
+            ok &= SetVcpSafe(hMon, VCP_SAT_MAGENTA, 50);
+            ok &= SetVcpSafe(hMon, VCP_SAT_YELLOW, 50);
+            return ok;
         }
 
         private static bool SetVcpSafe(IntPtr hMon, byte code, uint val)

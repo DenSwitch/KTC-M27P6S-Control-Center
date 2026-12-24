@@ -37,10 +37,28 @@ namespace KtcMonitorControl
             if (LowInputLag.HasValue) parts.Add(LowInputLag.Value == 1 ? "LowLag On" : "LowLag Off");
             if (Hdr.HasValue) parts.Add(Hdr.Value switch { 0 => "HDR Off", 1 => "Display HDR", 2 => "HDR Game", 3 => "HDR Cinema", 4 => "HDR 600", _ => $"HDR {Hdr.Value}" });
             if (ProfMode.HasValue) parts.Add(ProfMode.Value switch { 0 => "Native", 1 => "sRGB", 2 => "DCI-P3", 3 => "AdobeRGB", 4 => "BT.2020", _ => $"Prof {ProfMode.Value}" });
-            if (ColorTemp.HasValue) parts.Add(ColorTemp.Value switch { 0 => "CT Preset", 1 => "CT Normal", 2 => "CT Warm", 3 => "CT Cool", 4 => "CT User", _ => $"CT {ColorTemp.Value}" });
+            if (ColorTemp.HasValue) parts.Add(ColorTemp.Value switch { 0 or 5 => "CT Preset", 1 => "CT Normal", 2 => "CT Warm", 3 => "CT Cool", 4 => "CT User", _ => $"CT {ColorTemp.Value}" });
             if (LowBlue.HasValue) parts.Add($"LowBlue {LowBlue.Value}%");
             return parts.Count > 0 ? string.Join(" · ", parts) : "No settings configured";
         }
+    }
+
+    public class SavedTheme
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public string Name { get; set; } = "Custom Theme";
+        public string ThemeMode { get; set; } = "dark";
+        public string SurfaceMode { get; set; } = "neutral";
+        public int SurfaceTintStrength { get; set; } = 35;
+        public string CustomBackgroundColor { get; set; } = "#141415";
+        public string AccentColor { get; set; } = "#5B9CF6";
+        public bool ShowCardBorders { get; set; } = true;
+        public bool ShowControlBorders { get; set; } = true;
+        public bool ShowSectionDividers { get; set; } = true;
+        public bool ShowSidebarDivider { get; set; } = false;
+        public bool UseSeamlessTitleBar { get; set; } = true;
+        public bool ShowWindowBorder { get; set; } = false;
+        public bool ShowSidebarIcon { get; set; } = true;
     }
 
     public class AppSettings
@@ -51,7 +69,25 @@ namespace KtcMonitorControl
         public bool ShowPresetsInFavorites { get; set; } = true;
         public bool HideWindowsModeInHeader { get; set; } = false;
         public bool EnableDiagnosticLogging { get; set; } = false;
+        public bool AutoApplyFhdIntegerScaling { get; set; } = false;
+        public bool RememberWindowSize { get; set; } = true;
+        public double? WindowWidth { get; set; } = null;
+        public double? WindowHeight { get; set; } = null;
         public string? SelectedMonitorId { get; set; } = null;
+        public string AccentColor { get; set; } = "#5B9CF6";
+        public List<string> CustomAccentColors { get; set; } = new();
+        public string ThemeMode { get; set; } = "dark";          // "dark" | "light"
+        public string SurfaceMode { get; set; } = "neutral";     // "neutral" | "accent" | "custom"
+        public int SurfaceTintStrength { get; set; } = 35;       // 0..100
+        public string CustomBackgroundColor { get; set; } = "#141415";
+        public bool ShowCardBorders { get; set; } = true;
+        public bool ShowControlBorders { get; set; } = true;
+        public bool ShowSectionDividers { get; set; } = true;
+        public bool ShowSidebarDivider { get; set; } = false;
+        public bool UseSeamlessTitleBar { get; set; } = true;
+        public bool ShowWindowBorder { get; set; } = false;
+        public bool ShowSidebarIcon { get; set; } = true;
+        public List<SavedTheme> SavedThemes { get; set; } = new();
         public List<string> FavoriteIds { get; set; } = new()
         {
             "brightness",
@@ -104,6 +140,13 @@ namespace KtcMonitorControl
                         loaded.FavoriteIds ??= new List<string>();
                         loaded.Presets ??= CreateDefaultPresets();
                         loaded.CustomSliderValues ??= new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
+                        loaded.CustomAccentColors ??= new List<string>();
+                        loaded.SavedThemes ??= new List<SavedTheme>();
+                        loaded.SurfaceTintStrength = Math.Clamp(loaded.SurfaceTintStrength, 0, 100);
+                        if (string.IsNullOrWhiteSpace(loaded.AccentColor)) loaded.AccentColor = "#5B9CF6";
+                        if (string.IsNullOrWhiteSpace(loaded.ThemeMode)) loaded.ThemeMode = "dark";
+                        if (string.IsNullOrWhiteSpace(loaded.SurfaceMode)) loaded.SurfaceMode = "neutral";
+                        if (string.IsNullOrWhiteSpace(loaded.CustomBackgroundColor)) loaded.CustomBackgroundColor = "#141415";
                         if (string.IsNullOrWhiteSpace(loaded.DefaultTab)) loaded.DefaultTab = "favorites";
                         return loaded;
                     }

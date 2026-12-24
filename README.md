@@ -1,107 +1,186 @@
 # KTC M27P6S Control Center
 
-A lightweight, native **.NET 6.0 (WPF + CLI)** hardware control utility for the **KTC M27P6S** (and probably sibling KTC monitors like the M27P6 / `SKG` Mini-LED models) over **DDC/CI** (DisplayPort / HDMI cable).
+A lightweight, native **.NET 6.0 (WPF + CLI)** hardware control utility for the **KTC M27P6S** (and probably sibling KTC / `SKG` Mini-LED monitors) over **DDC/CI** (DisplayPort / HDMI cable), plus safe vendor raw I2C for **Native FHD 320Hz `2×2` Integer Scaling**.
 
-Built as a fast, rock-solid replacement for the official Electron-based KTC software, with a UI specifically designed to **mirror the physical monitor OSD 1:1** (matching its exact section hierarchy, naming, and layout: `Display → Color → Gaming Setup → Advanced Settings → Input → System Set`). Unlocks **Dual-Mode (`4K @ 160Hz` ↔ `FHD @ 320Hz`)**, **Dynamic Clarity (`DAC+` / `DAC Pro`)**, **Mini-LED Local Dimming**, **custom multi-setting presets**, **hardware scaler telemetry**, and a complete **CLI (`ktc.exe`)** for hotkeys, scripts, or StreamDeck.
+Built as a fast replacement for the official Electron-based KTC app, mirroring the physical monitor OSD **1:1** (`Display → Color → Gaming Setup → Advanced Settings → Input → System Set`).
 
-> <sub>**Author's Note:** This project was developed entirely with AI (Google Antigravity) through reverse-engineering KTC's VCP definitions and live hardware probing on a **KTC M27P6S** (firmware **`EUR-1.0.1`**). Basically I haven't tested it on other machines or monitor revisions except mine and don't really want to unless someone really needs it, although it should probably work on sibling KTC models (like M27P6) or you can ask an AI agent for help. I did it because the official KTC app was missing core features, mislabeled settings, and froze the monitor.</sub>
+> <sub>**Author's Note:** Developed with AI (Google Antigravity) via reverse-engineering KTC's VCP definitions and **`FW:EUR-1.0.2` (`MERGE.bin`)**, plus live probing on a **KTC M27P6S** running **`EUR-1.0.1`** (`SKG27AE`). **`EUR-1.0.2`-only controls are auto-probed and safely disabled (marked `Untested`) on `EUR-1.0.1`.** Not tested on other machines or monitor revisions beyond the author's setup.</sub>
 
-![KTC M27P6S Control Center — Favorites & Quick Presets](preview_favorites.png)
+![KTC M27P6S Control Center — Favorites & Quick Presets](docs/images/preview_favorites.png)
 
 <details>
-<summary>More Screenshots (All Settings & App Settings)</summary>
+<summary>More Screenshots (All Settings, Appearance & Favorites Selection)</summary>
 
 **All Settings (Display & Color):**
-![All Settings](preview_all_settings.png)
+![All Settings](docs/images/preview_all_settings.png)
 
-**App Settings (Loading Lock, Startup Tab & Auto-Discovered Favorites):**
-![App Settings](preview_app_settings.png)
+**App Settings (Themes, Borders & Loading Behavior):**
+![App Settings — Appearance](docs/images/preview_app_settings.png)
+
+**App Settings (Startup Category & Auto-Discovered Favorites Selection):**
+![App Settings — Favorites Selection](docs/images/preview_app_settings_favorites.png)
+
+</details>
+
+<details>
+<summary>Native FHD 320Hz 2×2 Integer Scaling — Before / After Subpixel Macro</summary>
+
+| Before — Stock Bilinear (`SC_BK23_16 = 0x03`) | After — Crisp `2×2` Integer (`SC_BK23_16 = 0x00`) |
+|---|---|
+| ![Before: Stock Bilinear 0x03](docs/images/fhd_integer_before_bilinear_0x03.jpg) | ![After: Crisp 2x2 Integer Scaling 0x00](docs/images/fhd_integer_after_nearest_0x00.jpg) |
+
+Test pattern: [`tools/test_1080p_integer.png`](tools/test_1080p_integer.png) · Full guide: [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md)
 
 </details>
 
 ---
 
+## Contents
+
+1. [What's Where (Repository & Release Map)](#whats-where-repository--release-map)
+2. [Features](#features)
+3. [Quick Start (Precompiled Release)](#quick-start-precompiled-release)
+4. [Build from Source](#build-from-source)
+5. [CLI Reference (`ktc.exe`)](#cli-reference-ktcexe)
+6. [Configuration (`settings.json`)](#configuration-settingsjson)
+7. [DDC/CI (VCP) Reference](#ddcci-vcp-reference)
+8. [Safety & Hard-Block List](#safety--hard-block-list)
+
+---
+
+## What's Where (Repository & Release Map)
+
+### Release Archive (`KTC-M27P6S-Control-Center-win-x64.zip`)
+Contains only what you need to run the app (no research docs or build clutter):
+| File | Purpose |
+|---|---|
+| `KtcMonitorControl.exe` | WPF GUI application (`.NET 6.0-windows`, single-file, framework-dependent) |
+| `ktc.exe` | Standalone CLI tool (compiled from `KtcQuickControl`) |
+| `LICENSE` | MIT License |
+
+### Repository Layout
+| Path | Description |
+|---|---|
+| `KtcMonitorControl/` | **WPF GUI source** (`.NET 6.0-windows`) |
+| ├─ `MainWindow.xaml` / `.xaml.cs` | OSD-mirrored UI, adaptive themes, custom chrome, Favorites, Presets, Dual-Mode recovery |
+| ├─ `DdcciHelper.cs` | In-process Win32 `dxva2.dll` / `DisplayConfig`, strict KTC binding (`0xBD` + `0xEF`), `EUR-1.0.2` probes |
+| ├─ `HspScalingService.cs` | Multi-GPU raw I2C (`NVAPI` / `ADL2` / `IGCL`) for volatile `SC_BK23_16` FHD 320Hz `2×2` integer scaling |
+| ├─ `AppSettings.cs`, `App.xaml*`, `app.ico` | Persistent `settings.json` models, exception logging, geometric monitor icon |
+| `KtcQuickControl/` | **CLI source** (`.NET 6.0`, links `../KtcMonitorControl/HspScalingService.cs`) |
+| ├─ `Program.cs` | CLI parser, shared cross-process mutex (`Local\KtcMonitorDdcciMutex`), text & `--json` output |
+| `build_and_publish.ps1` | Automated Release single-file build & publish (`KtcMonitorControl.exe` + `ktc.exe` into `KtcControl-App/`) |
+| `ktc_hsp_integer.ps1` | Standalone PowerShell reference script for FHD 320Hz `2×2` integer scaling |
+| `tools/` | Test pattern for checking FHD 320Hz `2×2` scaling (`test_1080p_integer.png`, `show_1080p_test.ps1`) |
+| **`docs/`** | **Technical documentation & guides** |
+| ├─ [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md) | FHD 320Hz `2×2` integer scaling guide, before/after macro photos, `3840×1080` timings, IPS retention note |
+| ├─ [`docs/FIRMWARE_RE_EUR_1.0.2.md`](docs/FIRMWARE_RE_EUR_1.0.2.md) | Complete `MERGE.bin` (`FW:EUR-1.0.2`) reverse-engineering reference (106 VCPs, `zycolor`, `0x7B`, `0xCC`, EDIDs, GPIO/SAR) |
+| ├─ `docs/images/` | UI screenshots (`preview_*.png`) & before/after subpixel macro photos (`fhd_integer_*.jpg`, EXIF stripped) |
+| ├─ [`docs/history/`](docs/history/) | Cumulative archive of earlier research snapshots & superseded specs (with errata banners) |
+| [`AGENT_DOCUMENTATION.md`](AGENT_DOCUMENTATION.md) | Maintainer & AI agent knowledge base, architecture, solved hardware bugs, and history table |
+| `LICENSE` / `.gitignore` | MIT License & Git exclusions |
+
+> **Where to look first:**  
+> - Just using the app? → Download the Release ZIP and follow [Quick Start](#quick-start-precompiled-release).  
+> - Want sharp `1920×1080 @ 320Hz` pixel scaling? → Toggle it inside the GUI / `ktc.exe --fhd-integer on`, or read [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md).  
+> - Developing or automating? → Read [`AGENT_DOCUMENTATION.md`](AGENT_DOCUMENTATION.md) and [`docs/FIRMWARE_RE_EUR_1.0.2.md`](docs/FIRMWARE_RE_EUR_1.0.2.md).
+
+---
+
 ## Features
 
-- **Native In-Process DDC/CI (~40–60ms per click):** Talks directly to Windows `dxva2.dll` using a persistent physical monitor handle with safe I2C pacing (`20–45ms`) and a cross-process mutex (`Local\KtcMonitorDdcciMutex`) shared with `ktc.exe`.
-- **Fast Lazy Loading & Auto-Discovered Favorites (~0.6s startup):** Starts on your **Favorites** tab and queries only the visible controls on demand; other categories load on first visit and stay cached. Any card tagged in XAML is automatically discovered in **App Settings → Favorites Selection**.
-- **Custom Editable Presets (`⚡ Presets`):** Create, edit, delete, or capture multi-setting profiles (e.g. *Gaming 320Hz*: `FHD 320Hz + DAC+ + Overdrive Advanced + Brightness 75% + Low Input Lag On` ↔ *Desktop 4K*). Handles **Dual-Mode DP PHY re-negotiation** automatically, waits for hardware `VCP 0xE5` confirmation, applies settings in hardware-safe order (modes → DAC → Brightness), and verifies/retries any register that didn't stick.
-- **Multi-Monitor Selector & Strict KTC-Only Binding:** Lists all connected displays with real EDID names (`M27P6S`, `M27P6`, etc.) and Windows display numbers (`DISPLAY1`, `DISPLAY2`…), lets you switch between multiple KTC/SKG monitors (`SKG27AE`, `SKG2774`, `MONITOR\SKG`, `MONITOR\KTC`), remembers your selection in `settings.json`, and keeps non-KTC displays disabled as *Unsupported*. Never touches secondary displays or jumps to another monitor during a Dual-Mode switch.
-- **Custom Saved Slider Values:** Save arbitrary custom quick-value pills on **Brightness**, **Contrast**, **Black Equalize**, **Sharpness**, and **Volume** (`+ Save` to add, right-click pill to remove).
-- **Live Scaler Telemetry & Header Badge:** Displays actual hardware scaler resolution & exact vertical refresh (`3840×2160 @ 160.34Hz`) alongside Windows display mode (toggleable in App Settings), plus **Monitor Usage Time** (`0xC0`), **Horizontal Frequency** (`0xAC`), **Power Control** (`Standby / Off`), and **Partial Resets**.
-- **Loading Lock / Command Queue Toggle:** Grays out and locks monitor controls while reading DDC/CI by default so you never click stale state — or disable in **App Settings** to keep controls active and queue commands.
-- **Complete CLI (`ktc.exe`):** Scriptable command-line interface with human-readable and `--json` status output.
+- **Native In-Process DDC/CI (~40–60ms per click):** Persistent `PHYSICAL_MONITOR` handle via `dxva2.dll` with safe `20–45ms` I2C pacing and a cross-process mutex (`Local\KtcMonitorDdcciMutex`) shared with `ktc.exe`.
+- **Native FHD 320Hz Crisp `2×2` Integer Scaling (Multi-GPU Raw I2C):** Switches volatile `SC_BK23_16` (`0x03 → 0x00`) to eliminate stock horizontal `HSP` bilinear blur — 0 ms added lag, full 320Hz, G-Sync & HDR intact, resets on mode switch or power cycle. Supports **NVIDIA NVAPI**, **AMD ADL2** (Ryzen iGPU & Radeon dGPU), and **Intel IGCL** (in-process if GUI runs as Admin; otherwise on-demand hidden `ktc.exe` UAC helper), strictly locked to EDID **`SKG27AE`**. Includes optional **Auto-apply on 320Hz** (`DisplaySettingsChanged` + `Resume`).
+- **Adaptive Dark/Light Theme Engine & Custom Chrome:** Neutral, Tinted-by-Accent (`0–100%`), or Custom surfaces; inline HSL picker; Saved Themes; independent card/control/divider toggles; seamless split-color `WindowChrome` title bar (toggleable to native Windows 11 chrome); `Window border` toggle; geometric `app.ico`; and tablet-safe ComboBox popup alignment (`PopupPlacementHelper` for Wacom/HUION `MenuDropAlignment`).
+- **EUR-1.0.2 Auto-Probing & Safe Gating:** Single-attempt probes for `VCP 0xF0` (USB Sleep Power) and `VCP 0xF8` (AI Crosshair). On `EUR-1.0.1`, all `EUR-1.0.2`-only controls (`0xF0`, `0xF8`, `0xD1=9`, `0xE5=2`, `0xDA` write) remain greyed-out/disabled with explicit `Untested` labels.
+- **1-Shot Color Calibration Resets:** Firmware 1-shot opcodes (`0x0A` User RGB, `0xEC` 6-Axis Hue, `0xCE` 6-Axis Saturation) with automatic per-channel fallback.
+- **Fast Lazy Loading & Auto-Discovered Favorites (~0.6s startup):** Queries visible controls on demand; other categories load on first visit and stay cached.
+- **Custom Editable Presets (`⚡ Presets`):** Multi-setting profiles with automatic Dual-Mode DP PHY re-negotiation, hardware-safe apply order, and verification/retries.
+- **Multi-Monitor Selector & Strict KTC-Only Binding:** Real EDID friendly names (`M27P6S`, `M27P6`, etc.) persisted via `SelectedMonitorId`. Pass 1 matches `SKG27AE` / `MONITOR\SKG` / `MONITOR\KTC`; Pass 2 requires **both** `VCP 0xBD == 100` **and** `VCP 0xEF` (`max == 0x55CC`). Non-KTC displays show as *Unsupported* and are never probed in Pass 1.
+- **Live Scaler Telemetry, Custom Slider Pills & Loading Lock:** Hardware resolution & exact refresh (`3840×2160 @ 160.34Hz`), Usage Time (`0xC0`), H-Freq (`0xAC`), Power Control (`Standby / Off`), saved slider quick-value pills, and toggleable control locking while reading.
 
 ---
 
-## How It Works
+## Quick Start (Precompiled Release)
 
-1. **Discovery (`DdcciHelper.cs` / `Program.cs`):** Enumerates active displays via `EnumDisplayMonitors` + `EnumDisplayDevices` (`MONITORINFOEX.szDevice`). Matches `MONITOR\SKG...` / `MONITOR\KTC...` instantly without sending I2C probes to non-KTC monitors, and binds to the KTC physical monitor handle (note: on Windows `dxva2.dll`, handle `0` / `IntPtr.Zero` is a valid 0-based handle!).
-2. **Serialized I2C Bus Access:** All reads/writes pass through an in-process `SemaphoreSlim(1, 1)` and a named Windows `Mutex` (`Local\KtcMonitorDdcciMutex`), with `20–45ms` pacing and 3-attempt retries so the monitor's I2C scaler MCU is never flooded or corrupted.
-3. **Dual-Mode Recovery (`4K @ 160Hz` ↔ `FHD @ 320Hz`):** Switching `VCP 0xE5` drops the DisplayPort link for ~3–5 seconds and triggers a storm of `WM_DISPLAYCHANGE` events. The GUI suppresses intermediate events, debounces external display changes (`1200ms`), probes `VCP 0xE5` until the hardware confirms the new mode (resolution-agnostic, works even if Windows runs 720p/1440p), waits `1.1s` for scaler stabilization, and runs one clean reload.
-4. **Auto-Discovered UI Architecture:** Every controllable setting card in `MainWindow.xaml` carries a `Tag="<key>"`. On startup, `DiscoverFeatureCards()` walks all 6 OSD sections to dynamically build **App Settings → Favorites Selection** and manage **Favorites** visibility — no hardcoded lists to maintain when adding new settings.
+**Prerequisites:**
+1. Windows 10/11 x64.
+2. **.NET 6.0 Desktop Runtime**.
+3. **DDC/CI = On** in the monitor's physical OSD.
 
----
-
-## Quick Start
-
-### 1. Run the Precompiled App (`KtcControl-App/`)
-
-*(Requires Windows 10/11 x64 with **.NET 6.0 Desktop Runtime** and **DDC/CI = On** in the monitor OSD).*
-
-- **GUI:** Launch `KtcControl-App\KtcMonitorControl.exe` (or run `.\ktc.exe --gui`).
-- **CLI:** Use `KtcControl-App\ktc.exe` from PowerShell, batch scripts, AutoHotkey, or StreamDeck:
-
-```powershell
-# List all connected monitors and compatibility status
-.\ktc.exe --list
-.\ktc.exe --list --json
-
-# Target a specific KTC monitor in multi-monitor setups (1-based index, name, or DISPLAYn)
-.\ktc.exe -m M27P6S -s
-.\ktc.exe -m 3 -b 50
-
-# Print current status (human-readable or JSON)
-.\ktc.exe -s
-.\ktc.exe -s --json
-
-# Switch Dual-Mode (4k=0, fhd=1, or toggle)
-.\ktc.exe -dm fhd
-.\ktc.exe -dm 4k
-
-# Combine multiple settings in one command
-.\ktc.exe -b 75 -od adv --dac dac+ --lag on
-
-# HDR (off|0, display|1, game|2, cinema|3, 600|4) & Local Dimming (off|0, auto|1, low|4, std|2, high|3)
-.\ktc.exe --hdr game -ld high
-
-# RGB Light (off|0, breathing|1, red|2, green|3, blue|4, yellow|5, magenta|6, cyan|7, white|8)
-.\ktc.exe --rgb cyan
-
-# Game Assist (timer: off|15|30|45|60|90, crosshair: off|1..10, fps: on|off)
-.\ktc.exe --timer 30 --crosshair 2 --fps on
-
-# Color & Professional Spaces
-.\ktc.exe --prof native --gamma 2.2 --colortemp warm --lowblue 25
-```
+**Steps:**
+1. Extract `KTC-M27P6S-Control-Center-win-x64.zip` to any folder.
+2. Run **`KtcMonitorControl.exe`** (or `.\ktc.exe --gui`) for the GUI.
+3. Optional: use **`ktc.exe`** from PowerShell, batch scripts, AutoHotkey, or StreamDeck (see [CLI Reference](#cli-reference-ktcexe)).
+4. *(Intel GPU only, for FHD 320Hz Integer Scaling):*
+   - Running **`KtcMonitorControl.exe` normally (non-elevated):** prompts UAC on demand by launching a hidden `ktc.exe --fhd-integer on|off` helper (fallback: `KtcQuickControl.exe`), keeping the GUI non-elevated.
+   - Running **`KtcMonitorControl.exe` as Administrator:** executes directly in-process via Intel IGCL — `ktc.exe` is **not** spawned.
 
 ---
 
-### 2. Build from Source
+## Build from Source
 
-Requires the **.NET 6.0 SDK** (`win-x64`). Run the included publish script from the repository root:
+**Prerequisites:** **.NET 6.0 SDK** (`win-x64`).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_and_publish.ps1
 ```
 
-This stops any running instances, publishes both `KtcQuickControl` and `KtcMonitorControl` in `Release` mode (`win-x64`) into `KtcControl-App/`, and syncs `KtcQuickControl.exe` → `ktc.exe`.
+The script stops running instances and publishes both **`ktc.exe`** (`KtcQuickControl`, `AssemblyName=ktc`) and **`KtcMonitorControl.exe`** as single-file framework-dependent executables (`Release`, `win-x64`) directly into `KtcControl-App/`.
+
+*(For the standalone PowerShell FHD integer scaling reference without the GUI, run `powershell -ExecutionPolicy Bypass -File .\ktc_hsp_integer.ps1 -Mode status|on|off` — see [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md).)*
 
 ---
 
-## Configuration (`KtcControl-App/settings.json`)
+## CLI Reference (`ktc.exe`)
 
-All GUI preferences, custom presets, favorites, and saved slider pills are stored automatically in `settings.json` alongside `KtcMonitorControl.exe`:
+```powershell
+# Multi-monitor discovery & targeting
+.\ktc.exe --list
+.\ktc.exe --list --json
+.\ktc.exe -m M27P6S -s
+.\ktc.exe -m 1 -b 50
+
+# Status (human-readable or JSON)
+.\ktc.exe -s
+.\ktc.exe -s --json
+
+# Dual-Mode (4k=0, fhd=1, 24.5=2 [EUR-1.0.2 untested], toggle)
+.\ktc.exe -dm fhd
+.\ktc.exe -dm 4k
+
+# Native FHD 320Hz 2x2 Integer Scaling (NVIDIA NVAPI / AMD ADL2 / Intel IGCL)
+.\ktc.exe --fhd-integer status
+.\ktc.exe --fhd-integer on
+.\ktc.exe --fhd-integer off
+
+# Gaming & image settings
+.\ktc.exe -b 75 -od adv --dac dac+ --lag on
+.\ktc.exe --hdr game -ld high
+.\ktc.exe --rgb cyan                              # mode9|9 = Rainbow (EUR-1.0.2, untested)
+.\ktc.exe --timer 30 --crosshair 2 --fps on       # timer: off|15|30|45|60|90|00:00; aicrosshair: off|1|2 (1.0.2)
+
+# Color, Professional Spaces & 1-Shot Calibration Resets
+.\ktc.exe --prof native --gamma 2.2 --colortemp preset --lowblue 25
+.\ktc.exe --reset-rgb
+.\ktc.exe --reset-hue
+.\ktc.exe --reset-sat
+.\ktc.exe --reset-color-all
+
+# Advanced (DCR 0xF3, USB Sleep Power 0xF0 [EUR-1.0.2 untested])
+.\ktc.exe --dcr off
+.\ktc.exe --usbsleep 1
+
+# Launch GUI
+.\ktc.exe --gui
+```
+
+> **Note:** `--input` SET is intentionally disabled (known M27P6S `VCP 0x60` firmware bug; input source is read-only in `-s`).
+
+---
+
+## Configuration (`settings.json`)
+
+Created automatically alongside `KtcMonitorControl.exe`:
 
 ```json
 {
@@ -111,135 +190,119 @@ All GUI preferences, custom presets, favorites, and saved slider pills are store
   "ShowPresetsInFavorites": true,
   "HideWindowsModeInHeader": false,
   "EnableDiagnosticLogging": false,
+  "AutoApplyFhdIntegerScaling": false,
+  "RememberWindowSize": true,
+  "WindowWidth": null,
+  "WindowHeight": null,
   "SelectedMonitorId": null,
-  "FavoriteIds": [
-    "brightness",
-    "dualmode",
-    "dac",
-    "overdrive",
-    "localdimming"
-  ],
-  "Presets": [
-    {
-      "Id": "preset_gaming_320",
-      "Name": "Gaming 320Hz",
-      "DualMode": 1,
-      "Brightness": 75,
-      "Overdrive": 2,
-      "Dac": 1,
-      "LowInputLag": 1
-    },
-    {
-      "Id": "preset_desktop_4k",
-      "Name": "Desktop 4K",
-      "DualMode": 0,
-      "Brightness": 30,
-      "Dac": 0,
-      "LocalDimming": 0
-    }
-  ],
+  "AccentColor": "#5B9CF6",
+  "ThemeMode": "dark",
+  "SurfaceMode": "neutral",
+  "SurfaceTintStrength": 35,
+  "CustomBackgroundColor": "#141415",
+  "ShowCardBorders": true,
+  "ShowControlBorders": true,
+  "ShowSectionDividers": true,
+  "ShowSidebarDivider": false,
+  "UseSeamlessTitleBar": true,
+  "ShowWindowBorder": false,
+  "ShowSidebarIcon": true,
+  "FavoriteIds": ["brightness", "dualmode", "dac", "overdrive", "localdimming"],
+  "SavedThemes": [],
+  "Presets": [],
   "CustomSliderValues": {
     "brightness": [15, 35, 60]
   }
 }
 ```
 
-Diagnostic logging (`gui.log`) is **disabled by default** so nothing is written to disk during normal use; you can enable it in **App Settings** when troubleshooting.
+Diagnostic logging (`gui.log`, auto-rotated to `gui.log.old` at 256 KB) is **disabled by default** and can be toggled in **App Settings**.
 
 ---
 
-## Complete Reverse-Engineered DDC/CI (VCP) Reference
+## DDC/CI (VCP) Reference
 
-Mapped by decoding V8 SMI constants from KTC's official `vcp.jsc` bytecode and scanning all 256 VCP registers (`0x00–0xFF`) directly on live **KTC M27P6S** hardware (`EUR-1.0.1`, EDID `SKG27AE`). Out of **91** readable registers on the monitor, **54** are implemented.
+> **Technical Deep Dive:** [`docs/FIRMWARE_RE_EUR_1.0.2.md`](docs/FIRMWARE_RE_EUR_1.0.2.md) documents all **106 VCP codes** in `AlignControl()` plus hidden protocols (`zycolor 0x81/0x82`, `0x7B`, `0xCC/0xF0/0xF1`).  
+> Labels below reflect live-verified behavior in the GUI; minor differences vs static RE text are noted in parentheses.
 
 ### Display
 | Feature | VCP (Hex) | Dec | Values / Range | Notes |
 |---|---:|---:|---|---|
 | **Brightness** | `0x10` | 16 | `0 – 100` | Standard VCP luminance |
 | **Contrast** | `0x12` | 18 | `0 – 100` | Standard VCP contrast |
-| **Black Equalize** | `0x2E` | 46 | `0 – 100` (step 5) | Shadow detail booster |
+| **Black Equalize** | `0x2E` | 46 | `0 – 100` (step 5) | Shadow detail booster (FW quirk: `max` reports `10`) |
 | **Sharpness** | `0x87` | 135 | `0 – 10` | Displayed ×10 (`0% – 100%`) |
-| **Preset Mode** | `0xDC` | 220 | `1`=Standard, `2`=Movie, `3`=Reader, `4`=RTS, `5`=FPS 1, `6`=FPS 2, `7`=Player 1, `8`=Player 2, `9`=Player 3 | Picture presets |
-| **Aspect Ratio** | `0xDB` | 219 | `0`=Full, `1`=16:9, `2`=4:3 | Hardware scaling |
-| **Professional Modes** | `0xF1` | 241 | `0`=Native, `1`=sRGB, `2`=DCI-P3, `3`=Adobe RGB, `4`=BT.2020 | Non-Native modes lock Gamma, Hue, Saturation & Low Blue Light |
+| **Preset Mode** | `0xDC` | 220 | `1`=Standard, `2`=Movie, `3`=Reader, `4`=RTS, `5`=FPS 1, `6`=FPS 2, `7`=Player 1, `8`=Player 2, `9`=Player 3 | Verified in GUI *(static RE notes `max=11`, `6..8`=Player 1–3)* |
+| **Aspect Ratio** | `0xDB` | 219 | `0`=Full, `1`=16:9, `2`=4:3 (RE notes internal `3`=24.5", `4`=Native) | Hardware scaling |
+| **Professional Modes** | `0xF1` | 241 | `0`=Native, `1`=sRGB, `2`=DCI-P3, `3`=Adobe RGB, `4`=BT.2020 | Non-Native locks Gamma, Hue, Saturation & Low Blue Light |
 
 ### Color
 | Feature | VCP (Hex) | Dec | Values / Range | Notes |
 |---|---:|---:|---|---|
-| **Color Temperature** | `0x14` | 20 | `0`=Preset, `1`=Normal, `2`=Warm, `3`=Cool, `4`=User | 0-indexed |
+| **Color Temperature** | `0x14` | 20 | `5`=Preset, `1`=Normal, `2`=Warm, `3`=Cool, `4`=User | Verified in GUI (`0` is invalid on `EUR-1.0.1`/`1.0.2`; static RE text swaps `1`/`2`) |
 | **User RGB** | `0x16` / `0x18` / `0x1A` | 22 / 24 / 26 | `0 – 100` (R / G / B) | Active when Color Temp = `User` (`4`) |
+| **Reset User RGB (1-Shot)** | `0x0A` | 10 | Write `1` | Resets R/G/B to `50` in 1 write (app falls back to 3 writes) |
 | **Gamma** | `0x72` | 114 | `0`=Off, `1`=1.8, `2`=2.0, `3`=2.2, `4`=2.4 | Native mode only |
-| **6-Axis Hue** | `0x9B – 0xA0` | 155 – 160 | `0 – 100` (R=155, Y=156, G=157, C=158, B=159, M=160) | Native mode only |
-| **6-Axis Saturation** | `0x59 – 0x5E` | 89 – 94 | `0 – 100` (R=89, Y=90, G=91, C=92, B=93, M=94) | Native mode only |
+| **6-Axis Hue** | `0x9B – 0xA0` | 155 – 160 | `0 – 100` (R, Y, G, C, B, M) | Native mode only |
+| **Reset 6-Axis Hue (1-Shot)** | `0xEC` | 236 | Write `1` | Resets all 6 Hue channels to `50` (app falls back to 6 writes) |
+| **6-Axis Saturation** | `0x59 – 0x5E` | 89 – 94 | `0 – 100` (R, Y, G, C, B, M) | Native mode only |
+| **Reset 6-Axis Sat (1-Shot)** | `0xCE` | 206 | Write `1` | Resets all 6 Saturation channels to `50` (app falls back to 6 writes) |
+| **6-Axis Luminance** | *(zycolor only)* | — | `+0x02E9..+0x02EE` | **Not** in standard VCP (`0x81`/`0x82` only) |
 | **Low Blue Light** | `0xFB` | 251 | `0`, `25`, `50`, `75`, `100` | Discrete 25% steps; Native mode only |
-| **Color Range** | `0xF2` | 242 | `0`=Auto, `1`=Full Range, `2`=Limited Range | Real opcode is `0xF2` (`0xF5` does not respond) |
+| **Color Range** | `0xF2` | 242 | `0`=Auto, `1`=Full Range, `2`=Limited Range | RGB quantization range |
 
 ### Gaming Setup
 | Feature | VCP (Hex) | Dec | Values / Range | Notes |
 |---|---:|---:|---|---|
-| **Adaptive-Sync** | `0xCF` | 207 | `0`=Off, `1`=On | FreeSync / G-Sync |
-| **Overdrive** | `0xE0` | 224 | `0`=Off, `1`=Standard, `2`=Advanced, `3`=Ultra Fast, `4`=Dynamic Overdrive | `Advanced` (`2`) recommended for 160/320Hz |
-| **Game Timer** | `0xAF` | 175 | `0`=Off, `1`=15:00, `2`=30:00, `3`=45:00, `4`=60:00, `5`=90:00 | No 75:00 timer exists in firmware (`5` = 90:00) |
-| **Crosshair** | `0xD8` | 216 | `0`=Off, `1/2`=Red, `3/4`=Yellow, `5/6`=Cyan, `7/8`=Green, `9/10`=Purple (Dot / Cross) | Rendered as crisp colored vector reticles in GUI |
+| **Adaptive-Sync** | `0xCF` | 207 | `0`=Off, `1`=On | FreeSync / G-Sync (`0xED` is a read-only mirror) |
+| **Overdrive** | `0xE0` | 224 | `0`=Off, `1`=Standard, `2`=Advanced, `3`=Ultra Fast, `4`=Dynamic Overdrive | Separate 4K / 320Hz LUTs & strength tables in FW |
+| **Game Timer** | `0xAF` | 175 | `0`=Off, `1`=15:00, `2`=30:00, `3`=45:00, `4`=60:00, `5`=90:00 *(CLI also maps `6`=00:00)* | Verified in GUI (per-preset mirror in Player 1–3 `+0x0212`) |
+| **Crosshair** | `0xD8` | 216 | `0`=Off, `1/2`=Red, `3/4`=Yellow, `5/6`=Cyan, `7/8`=Green, `9/10`=Purple (Dot / Cross) | Verified in GUI; setting `0` auto-clears `0xF8` *(static RE probe reported `max=8`)* |
+| **AI Crosshair** | `0xF8` | 248 | `0`=Off, `1`=Mode 1, `2`=Mode 2 | **NEW in `EUR-1.0.2` (untested)**; OSD-only on `1.0.1` (dual 11-bit RGB HW sampler) |
 | **FPS Counter** | `0xE4` | 228 | `0`=Off, `1`=On | Hardware refresh overlay |
-| **Low Input Lag** | `0xE2` | 226 | `0`=Off, `1`=On | Frame buffer bypass |
-| **Dynamic Clarity (DAC)** | `0xE1` | 225 | `0`=Off, `1`=DAC+, `2`=DAC Pro | Backlight strobing (MPRT); requires ≥100Hz, incompatible with FreeSync/HDR |
+| **Low Input Lag** | `0xE2` | 226 | `0`=Off, `1`=On | Frame-Buffer-Less (`FBL`) bypass |
+| **Dynamic Clarity (DAC)** | `0xE1` | 225 | `0`=Off, `1`=DAC+, `2`=DAC Pro | Backlight strobing (MPRT); incompatible with FreeSync/HDR |
 
 ### Advanced Settings
 | Feature | VCP (Hex) | Dec | Values / Range | Notes |
 |---|---:|---:|---|---|
-| **HDR** | `0xE9` | 233 | `0`=Off, `1`=Display HDR, `2`=HDR Game, `3`=HDR Cinema, `4`=HDR 600 | Real opcode is `0xE9` (`0xDD` is `OTA_UPGRADE`) |
-| **RGB Light** | `0xD1` | 209 | `0`=Off, `1`=Breathing, `2`=Red, `3`=Green, `4`=Blue, `5`=Yellow, `6`=Magenta, `7`=Cyan, `8`=White | Real opcode is `0xD1` (`0xE3` is unrelated) |
-| **Local Dimming** | `0xF4` | 244 | `0`=Off, `1`=Auto, `4`=Low, `2`=Standard, `3`=High | Mini-LED full-array zone dimming |
+| **HDR** | `0xE9` | 233 | `0`=Off, `1`=Display HDR, `2`=HDR Game, `3`=HDR Cinema, `4`=HDR 600 | Verified in GUI (`0xDD` is USB OTA Upgrade — **do not write**; static RE reports `max=5`) |
+| **RGB Light** | `0xD1` | 209 | `0`=Off, `1`=Breathing, `2..8`=Colors, `9`=Rainbow (`EUR-1.0.2`, untested) | `0xE3` is an unrelated timing/port flag (`0..1`) |
+| **Local Dimming** | `0xF4` | 244 | `0`=Off, `1`=Auto, `4`=Low, `2`=Standard, `3`=High | FW swaps `2 ↔ 4` internally (`0x00492A0F`) |
 | **KVM** | `0xD9` | 217 | `0`=Off, `1`=Auto, `2`=USB UP, `3`=Type-C USB 2.0 | Upstream USB switch |
-| **Dual-Mode** | `0xE5` | 229 | `0`=4K @ 160Hz, `1`=FHD @ 320Hz | Re-initializes DP PHY (~4–5s) |
-| **DSC** | `0xDA` | 218 | `0`=Off, `1`=On | Required for 4K 160Hz / FHD 320Hz over DP 1.4 (reverts to On at max refresh) |
-| **DCR *(Hidden)*** | `0xF3` | 243 | `0`=Off, `1`=On | Hidden scaler Dynamic Contrast Ratio (absent from OSD); dims backlight below 0% and locks Brightness while On |
-| **DDC/CI Status** | `0xDF` | 223 | Read-only (`513`) | Active DDC/CI flag |
-| **Device ID** | `0xBD` | 189 | Read-only (`100`) | KTC hardware identifier |
+| **Dual-Mode** | `0xE5` | 229 | `0`=4K @ 160Hz, `1`=FHD @ 320Hz, `2`=Hidden 24.5" `3520×1960` Crop (`EUR-1.0.2`, untested) | `2` black-screens on `EUR-1.0.1` (recoverable via `ktc.exe -dm 4k`); disabled unless `EUR-1.0.2` detected |
+| **DSC** | `0xDA` | 218 | `0`=Off, `1`=On (RO on `1.0.1`; writable on `EUR-1.0.2`, untested) | `1.0.2` (`0x00491FF7`) updates DPCD/EEPROM + HPD; gated behind confirmation & recovery |
+| **DCR *(Hidden)*** | `0xF3` | 243 | `0`=Off, `1`=On | Dynamic Contrast Ratio (`+0x00D1`); dims backlight below 0% & locks Brightness |
+| **USB Sleep Power** | `0xF0` | 240 | `0`=Off, `1`=Mode 1, `2`=Mode 2 | **NEW in `EUR-1.0.2` (untested)**; OSD-only on `1.0.1` (gates standby USB GPIO `0x0420/0x0422` bit 7) |
+| **Device ID / KTC Sig** | `0xBD` / `0xEF` | 189 / 239 | RO: `100` (`max=0xF82F`) / `cur=0, max=0x55CC` | Used together in strict Pass-2 KTC detection |
+| **DDC/CI Status** | `0xDF` | 223 | RO (`0x0202` = MCCS 2.2) | Live `1.0.1` returned `FAIL 0xC0262589` |
 
 ### Input, System Set & Telemetry
 | Feature | VCP (Hex) | Dec | Values / Range | Notes |
 |---|---:|---:|---|---|
-| **Input** | `0x60` | 96 | Read-only (`0`=Auto, `17`=HDMI 1, `18`=HDMI 2, `15`=DP, `16`/`27`=Type-C) | **Disabled for writing** — writing `0x60` crashes/reboots M27P6S firmware |
-| **OSD Language (Read)** | `0xCB` | 203 | `1`=EN, `2`=ZH, `3`=PT/DE… | Reads current OSD language index |
-| **OSD Language (Write)** | `0x68` | 104 | `2`=English, `1`=简体中文, `13`=Português | Firmware only accepts writes for these 3 languages; others are OSD-only |
+| **Input** | `0x60` | 96 | **Read-only:** `15`=DP (`0x0F`), `16`=Type-C (`0x10`), `17`=HDMI 1 (`0x11`), `18`=HDMI 2 (`0x12`) | **No `0` (`Auto`) or `27` (`0x1B`) exist.** SET (`0x00490C27`) has 3 static FW bugs — strictly disabled in GUI & CLI |
+| **OSD Language (Read / Write / Std)** | `0xCB` / `0x68` / `0xCC` | 203 / 104 / 204 | `0xCB` R: `1..14`; `0x68` W: `1`=ZH, `2`=EN, `13`=PT; `0xCC` R (`1.0.2`): `max=6, cur=6` | Other languages are OSD-only |
+| **OSD Control / Lock** | `0xCA` | 202 | RO stub (`EUR-1.0.2`: `max=2, cur=1`) | SET is a no-op stub |
 | **OSD H / V Position** | `0x90` / `0xAD` | 144 / 173 | `0 – 100` | OSD placement |
-| **OSD Timeout** | `0x3F` | 63 | `15`, `30`, `45`, `60` | Seconds before OSD hides |
+| **OSD Timeout** | `0x3F` | 63 | `15`, `30`, `45`, `60` s *(FW allows `5 – 60` s)* | Seconds before OSD hides |
 | **OSD Transparency** | `0xA7` | 167 | `0`=0%, `1`=20%, `2`=40%, `3`=60%, `4`=80%, `5`=100% | Background opacity |
-| **OSD Style** | `0xBE` | 190 | `0`=Glow orange, `1`=Crystal blue, `2`=Begonia Red, `3`=Cypress green | OSD accent theme |
+| **OSD Style** | `0xBE` | 190 | `0`=Glow orange, `1`=Crystal blue, `2`=Begonia Red, `3`=Cypress green | Verified in GUI (`OSD Rotation` is OSD-only; static RE reports `max=4`) |
 | **LED Indicator** | `0xEA` | 234 | `0`=Off, `1`=On | Front power LED |
-| **Audio Mute / Volume** | `0x8D` / `0x63` | 141 / 99 | Mute `0/1`, Volume `0 – 100` | 3.5mm audio output (`0x62` mirrors `0x63`) |
-| **Power Control** | `0xD6` | 214 | `1`=On, `4`=Standby (DPMS), `5`=Power Off | Affects KTC monitor only |
-| **Resets** | `0x05` / `0x08` / `0x04` | 5 / 8 / 4 | Write `1` | `0x05`=Brightness/Contrast, `0x08`=Color, `0x04`=Factory Reset *(Untested)* |
-| **Telemetry (Read-Only)** | `0xC0`, `0x22`, `0x32`, `0xAE`, `0xAC` | 192, 34, 50, 174, 172 | Usage Hours, Width, Height, V-Freq×100, H-Freq×100 | Live hardware scaler metrics |
+| **Audio Mute / Volume** | `0x8D` / `0x63` | 141 / 99 | Mute `0/1`, Volume `0 – 100` | 3.5mm audio output (`0x62` is standard MCCS alias) |
+| **Power Control** | `0xD6` | 214 | `1`=On, `4`=Standby (DPMS), `5`=Power Off | Handled directly by PM51 during sleep |
+| **Resets** | `0x05` / `0x08` / `0x04` | 5 / 8 / 4 | Write `1` | `0x05`=Brightness/Contrast, `0x08`=Color, `0x04`=Factory Reset *(untested; GET failed on `1.0.1`)* |
+| **Telemetry (RO)** | `0xC0`, `0x22`, `0x32`, `0xAE`, `0xAC` | 192, 34, 50, 174, 172 | Hours, Width, Height, V-Freq×100, H-Freq | Live hardware scaler metrics |
 
 ---
 
-## Known Limitations & Hardware Quirks
+## Safety & Hard-Block List
 
-Verified via full 256-register (`0x00–0xFF`) before/after diff scans on the **KTC M27P6S (`EUR-1.0.1`)**:
+The app **never** transmits:
+- **`VCP 0xDD` SET** — USB OTA firmware flash trigger.
+- **`VCP 0x82` SET** — `zycolor V5.0.1` calibration/LUT/EEPROM overwrite.
+- **`VCP 0x7B` SET** — KTC Factory tunnel (Factory Mode, Panel Time zeroing, SN/Burn-In writes).
+- **`VCP 0xDE` SET** — Internal pipeline/port reset.
+- **`VCP 0x60` SET** — Defective input switcher (`0x00490C27`) that crashes/hangs the scaler.
+- **Arbitrary `DDC_CMD 0xCC` writes** — Only whitelisted volatile `SC_BK23_16` (`0x00142316`: `0x00` / `0x03`) inside `HspScalingService.cs` is allowed after strict `SKG27AE` EDID and `HSP`/`VSP` ratio verification.
 
-- **OSD-Only Settings (not exposed over DDC/CI in firmware):**
-  - **AI Crosshair** (requires static Crosshair On; works in both SDR and HDR)
-  - **Halo Control** (`0–100` under Local Dimming)
-  - **USB Sleep Power**, **Smart Uniformity**, **Input Auto-Switch**, **OSD Rotation (`0°/90°/270°`)**, **OSD Joystick Lock (`0xCA`)**, and **Hot Key (Left / Right / Down)**
-  - **Other OSD Languages** (`한국인`, `日本語`, `German`, `Français`, `Italian`, `Español`, `العربية`, `Türkçe`) — shown grayed out in GUI as read-only (`OSD Only`).
-- **Input Switching (`0x60`) Crashes Firmware:** Writing to `0x60` causes a brief screen artifact, solid gray screen, and scaler reboot on M27P6S. Kept read-only in GUI for safety.
-- **Unimplemented / Unused Readable Registers (37 total):** Includes standard MCCS telemetry/legacy VGA codes, `0xDD` (`OTA_UPGRADE` — do not write), `0xE3` (`NIGHT_VISION / OVER_CLOCK` — undocumented on M27P6S, intentionally omitted), `0x8A` (global saturation), and `0x6C/0x6E/0x70` (RGB Black Level).
-- **Never Remove I2C Pacing:** The `20–45ms` delays in `DdcciHelper.cs` and `Program.cs` are mandatory — unthrottled DDC/CI calls will starve the scaler MCU and cause dropped reads or zeroed settings.
-
----
-
-## Project Structure
-
-- `KtcMonitorControl/` — WPF GUI application (`.NET 6.0-windows`, dark theme, in-process DDC/CI):
-  - `DdcciHelper.cs` — Win32 `dxva2.dll` / `user32.dll` P/Invoke wrapper, strict KTC EDID discovery, cross-process mutex, selective VCP polling, and scaler telemetry.
-  - `MainWindow.xaml` / `MainWindow.xaml.cs` — Dark UI matching physical OSD hierarchy, auto-discovered Favorites, Custom Presets engine/editor, debounced sliders with custom saved pills, and Dual-Mode recovery.
-  - `AppSettings.cs` — JSON persistence (`settings.json`) for app behavior, favorites, presets, and custom slider pills.
-  - `App.xaml.cs` — Global unhandled exception logger (`gui.log` / `crash.log`).
-- `KtcQuickControl/` — Standalone console CLI (`.NET 6.0`):
-  - `Program.cs` — CLI argument parser, shared cross-process I2C mutex, strict KTC discovery, text & `--json` status output.
-- `KtcControl-App/` — Published release binaries (`KtcMonitorControl.exe`, `ktc.exe`, `KtcQuickControl.exe`).
-- `build_and_publish.ps1` — Automated build, publish, and `ktc.exe` sync script.
-- `AGENT_DOCUMENTATION.md` — Technical notes and bug history for maintainers / AI agents.
+Confirmed **OSD-Only** features (zero VCP handlers in `EUR-1.0.2`): **OSD Rotation (`+0x02CB`)**, **Halo Control**, **Smart Uniformity**, **Joystick Hotkeys (`+0x02A3..+0x02A5`)**, **Backlight Temperature (`BlakLightTemp`)**, and **SAR Voltage Rails**.

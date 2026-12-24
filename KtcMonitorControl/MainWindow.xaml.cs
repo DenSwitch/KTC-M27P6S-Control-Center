@@ -14,6 +14,7 @@ namespace KtcMonitorControl
     public partial class MainWindow : Window
     {
         private readonly DdcciHelper _ddcci = new(autoInit: false, logger: Log);
+        private readonly HspScalingService _hsp = new(logger: Log);
         private readonly SemaphoreSlim _ddcGate = new(1, 1);
         private readonly AppSettings _settings;
 
@@ -27,6 +28,8 @@ namespace KtcMonitorControl
 
         private bool _isUpdatingUi = true;
         private bool _isUpdatingMonitorList = false;
+        private bool _isUpdatingColorPicker = false;
+        private string _colorPickerTarget = "accent"; // "accent" | "bg"
         private bool _isInitialized = false;
         private bool _isLoading = false;
         private int _refreshGeneration = 0;
@@ -34,6 +37,7 @@ namespace KtcMonitorControl
 
         private CancellationTokenSource? _refreshCts;
         private CancellationTokenSource? _displayChangeCts;
+        private CancellationTokenSource? _autoIntegerCts;
         private volatile bool _dualModeSwitchInProgress = false;
         private DateTime _lastDualModeCompleteUtc = DateTime.MinValue;
 
@@ -100,6 +104,16 @@ namespace KtcMonitorControl
             _osdVPosTimer = CreateDebounceTimer(() => _ = SendVcpAsync(DdcciHelper.VCP_OSD_V_POS, _pendingOsdVPos, $"OSD V Position: {_pendingOsdVPos}"));
 
             InitializeComponent();
+            if (_settings.RememberWindowSize && _settings.WindowWidth.HasValue && _settings.WindowHeight.HasValue)
+            {
+                double maxW = Math.Max(MinWidth, SystemParameters.WorkArea.Width);
+                double maxH = Math.Max(MinHeight, SystemParameters.WorkArea.Height);
+                Width = Math.Clamp(_settings.WindowWidth.Value, MinWidth, maxW);
+                Height = Math.Clamp(_settings.WindowHeight.Value, MinHeight, maxH);
+            }
+            ApplyTheme(save: false);
+            RenderAccentSwatches();
+            RenderSavedThemes();
             DiscoverFeatureCards();
             BuildFavoritesPickerUi();
             SyncAppSettingsUi();
@@ -112,11 +126,26 @@ namespace KtcMonitorControl
             _isInitialized = true;
             Log($"InitializeComponent completed (defaultTab={_activeTab}, lockWhileLoading={_settings.LockControlsWhileLoading}, lazy={_settings.LazyLoadCategories}).");
 
-            Closing += (s, e) => Log($"Window Closing triggered. Cancel={e.Cancel}");
+            StateChanged += (s, e) => UpdateWindowMaximizeState();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
+            Closing += (s, e) =>
+            {
+                if (_settings.RememberWindowSize && WindowState == WindowState.Normal)
+                {
+                    _settings.WindowWidth = Math.Round(ActualWidth);
+                    _settings.WindowHeight = Math.Round(ActualHeight);
+                    _settings.Save();
+                }
+                Log($"Window Closing triggered. Cancel={e.Cancel}");
+            };
             Closed += (s, e) =>
             {
+                Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
+                Microsoft.Win32.SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
                 CancelActiveRefresh();
                 CancelPendingDisplayChange();
+                CancelPendingAutoInteger();
                 _ddcci.Dispose();
                 _ddcGate.Dispose();
                 Log("Window Closed.");
@@ -149,12 +178,92 @@ namespace KtcMonitorControl
             catch { }
         }
 
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
             var helper = new WindowInteropHelper(this);
+            UpdateWindowTitleBarTheme();
             var source = HwndSource.FromHwnd(helper.Handle);
             source?.AddHook(WndProc);
+        }
+
+        private void BtnWinMinimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        private void BtnWinMaximize_Click(object sender, RoutedEventArgs e) =>
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        private void BtnWinClose_Click(object sender, RoutedEventArgs e) => Close();
+
+        private void UpdateWindowMaximizeState()
+        {
+            bool isMax = WindowState == WindowState.Maximized;
+            if (RootGrid != null) RootGrid.Margin = isMax ? new Thickness(7) : new Thickness(0);
+            if (PathWinMaximize != null)
+            {
+                PathWinMaximize.Data = System.Windows.Media.Geometry.Parse(
+                    isMax ? "M 2.5,0.5 H 9.5 V 7.5 M 0.5,2.5 H 7.5 V 9.5 H 0.5 Z" : "M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z");
+            }
+            if (BtnWinMaximize != null) BtnWinMaximize.ToolTip = isMax ? "Restore" : "Maximize";
+        }
+
+        private void UpdateWindowTitleBarTheme()
+        {
+            try
+            {
+                bool seamless = _settings.UseSeamlessTitleBar;
+                if (seamless)
+                {
+                    var chrome = new System.Windows.Shell.WindowChrome
+                    {
+                        CaptionHeight = 36,
+                        ResizeBorderThickness = new Thickness(6),
+                        GlassFrameThickness = new Thickness(1),
+                        UseAeroCaptionButtons = false
+                    };
+                    System.Windows.Shell.WindowChrome.SetWindowChrome(this, chrome);
+                }
+                else
+                {
+                    System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
+                }
+
+                if (PanelCustomCaptionButtons != null)
+                    PanelCustomCaptionButtons.Visibility = seamless ? Visibility.Visible : Visibility.Collapsed;
+                if (BorderTopHeader != null)
+                    BorderTopHeader.Padding = seamless ? new Thickness(0, 0, 128, 16) : new Thickness(0, 0, 0, 16);
+                if (ChkShowWindowBorder != null)
+                    ChkShowWindowBorder.IsEnabled = seamless;
+
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                int roundPref = 2; // DWMWCP_ROUND — native Windows 11 rounded corners
+                DwmSetWindowAttribute(hwnd, 33, ref roundPref, sizeof(int));
+
+                if (seamless)
+                {
+                    int borderColor = _settings.ShowWindowBorder
+                        ? unchecked((int)0xFFFFFFFF) // DWMWA_COLOR_DEFAULT
+                        : unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+                    DwmSetWindowAttribute(hwnd, 34, ref borderColor, sizeof(int));
+                }
+                else
+                {
+                    int defaultBorder = unchecked((int)0xFFFFFFFF); // DWMWA_COLOR_DEFAULT
+                    DwmSetWindowAttribute(hwnd, 34, ref defaultBorder, sizeof(int));
+                    if (Resources["SidebarBackground"] is System.Windows.Media.SolidColorBrush bgBrush)
+                    {
+                        var c = bgBrush.Color;
+                        double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+                        int useDark = lum > 0.55 ? 0 : 1;
+                        DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+                        int bgr = (c.B << 16) | (c.G << 8) | c.R;
+                        DwmSetWindowAttribute(hwnd, 35, ref bgr, sizeof(int)); // DWMWA_CAPTION_COLOR
+                    }
+                }
+            }
+            catch { }
         }
 
         private const int WM_DISPLAYCHANGE = 0x007E;
@@ -432,7 +541,7 @@ namespace KtcMonitorControl
             var favSet = new HashSet<string>(_settings.FavoriteIds, StringComparer.OrdinalIgnoreCase);
             var cbStyle = (Style)FindResource("SettingCheckBox");
             var captionFont = (double)FindResource("FontCaption");
-            var tealBrush = (System.Windows.Media.Brush)FindResource("AccentTeal");
+            var secondaryBrush = (System.Windows.Media.Brush)FindResource("TextSecondary");
 
             foreach (var group in _discoveredCards.GroupBy(c => c.CategoryTitle))
             {
@@ -440,9 +549,9 @@ namespace KtcMonitorControl
                 {
                     Text = group.Key,
                     FontSize = captionFont,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = tealBrush,
-                    Margin = new Thickness(0, 4, 0, 2)
+                    FontWeight = FontWeights.Medium,
+                    Foreground = secondaryBrush,
+                    Margin = new Thickness(0, 8, 0, 4)
                 });
 
                 var wrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
@@ -527,9 +636,6 @@ namespace KtcMonitorControl
                         if (vis) visiblePanels.Add(card.CategoryPanel);
                     }
 
-                    // Collapse helper containers if none of their child cards are visible
-                    GridBlackEqSharpness.Visibility = (CardBlackEq.Visibility == Visibility.Visible || CardSharpness.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
-                    GridAspectProf.Visibility = (CardAspect.Visibility == Visibility.Visible || CardProfMode.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
                     ContainerNativeColor.Visibility = (CardGamma.Visibility == Visibility.Visible || CardHue.Visibility == Visibility.Visible || CardSat.Visibility == Visibility.Visible || CardLowBlue.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
 
                     PanelDisplay.Visibility = visiblePanels.Contains(PanelDisplay) ? Visibility.Visible : Visibility.Collapsed;
@@ -546,12 +652,12 @@ namespace KtcMonitorControl
                 }
                 else
                 {
-                    foreach (var b in banners) b.Visibility = Visibility.Visible;
+                    // Show section banners ONLY on All Settings (single-category tabs already have the page header)
+                    bool showBanners = (tag == "all");
+                    foreach (var b in banners) b.Visibility = showBanners ? Visibility.Visible : Visibility.Collapsed;
                     foreach (var u in _untaggedCards) u.Visibility = Visibility.Visible;
                     foreach (var card in _discoveredCards) card.Card.Visibility = Visibility.Visible;
 
-                    GridBlackEqSharpness.Visibility = Visibility.Visible;
-                    GridAspectProf.Visibility = Visibility.Visible;
                     ContainerNativeColor.Visibility = Visibility.Visible;
 
                     PanelDisplay.Visibility = (tag == "all" || tag == "display") ? Visibility.Visible : Visibility.Collapsed;
@@ -567,11 +673,11 @@ namespace KtcMonitorControl
             {
                 case "favorites":
                     TxtActiveSectionTitle.Text = "Favorites";
-                    TxtActiveSectionSub.Text = "Quick access to your presets and selected settings (fast startup & minimal I2C reads)";
+                    TxtActiveSectionSub.Text = "Quick access to your presets and pinned controls";
                     break;
                 case "presets":
                     TxtActiveSectionTitle.Text = "Custom Presets";
-                    TxtActiveSectionSub.Text = "Create, edit, and apply multi-setting profiles in one click (supports Dual-Mode + DAC + Overdrive + Brightness)";
+                    TxtActiveSectionSub.Text = "Create, edit, and apply multi-setting monitor profiles in one click";
                     break;
                 case "display":
                     TxtActiveSectionTitle.Text = "Display";
@@ -579,7 +685,7 @@ namespace KtcMonitorControl
                     break;
                 case "color":
                     TxtActiveSectionTitle.Text = "Color";
-                    TxtActiveSectionSub.Text = "Color Temperature, User RGB, Gamma, 6-Axis Hue, 6-Axis Saturation, Low Blue Light, Color Range";
+                    TxtActiveSectionSub.Text = "Color Temperature, User RGB, Gamma, 6-Axis Hue & Saturation, Low Blue Light, Color Range";
                     break;
                 case "gaming":
                     TxtActiveSectionTitle.Text = "Gaming Setup";
@@ -587,23 +693,23 @@ namespace KtcMonitorControl
                     break;
                 case "advanced":
                     TxtActiveSectionTitle.Text = "Advanced Settings";
-                    TxtActiveSectionSub.Text = "HDR, RGB Light, Local Dimming (Mini-LED), KVM, USB Sleep Power, Dual-Mode, Smart Uniformity, DSC";
+                    TxtActiveSectionSub.Text = "HDR, RGB Light, Local Dimming, KVM, Dual-Mode, DSC";
                     break;
                 case "input":
                     TxtActiveSectionTitle.Text = "Input";
-                    TxtActiveSectionSub.Text = "Video input selection: Auto, DisplayPort, HDMI 1, HDMI 2, USB-C";
+                    TxtActiveSectionSub.Text = "Active video input status (read-only)";
                     break;
                 case "system":
                     TxtActiveSectionTitle.Text = "System Set";
-                    TxtActiveSectionSub.Text = "LED Indicator, Audio Volume, Mute";
+                    TxtActiveSectionSub.Text = "Language, OSD Setup, LED Indicator, Audio, Power Control, Telemetry";
                     break;
                 case "appsettings":
                     TxtActiveSectionTitle.Text = "App Settings";
-                    TxtActiveSectionSub.Text = "Startup category, loading lock / command queue behavior, and Favorites customization";
+                    TxtActiveSectionSub.Text = "Accent color, startup behavior, and Favorites selection";
                     break;
                 default:
                     TxtActiveSectionTitle.Text = "All Settings";
-                    TxtActiveSectionSub.Text = "Direct hardware control matching physical monitor OSD";
+                    TxtActiveSectionSub.Text = "Direct hardware control matching the physical monitor OSD";
                     break;
             }
 
@@ -628,11 +734,34 @@ namespace KtcMonitorControl
             ChkLazyLoad.IsChecked = _settings.LazyLoadCategories;
             ChkShowPresetsInFavorites.IsChecked = _settings.ShowPresetsInFavorites;
             ChkHideWindowsModeInHeader.IsChecked = _settings.HideWindowsModeInHeader;
+            ChkRememberWindowSize.IsChecked = _settings.RememberWindowSize;
             ChkEnableLogging.IsChecked = _settings.EnableDiagnosticLogging;
+            if (ChkAutoFhdInteger != null) ChkAutoFhdInteger.IsChecked = _settings.AutoApplyFhdIntegerScaling;
 
             RbDefFav.IsChecked = (_settings.DefaultTab == "favorites");
             RbDefPresets.IsChecked = (_settings.DefaultTab == "presets");
             RbDefAll.IsChecked = (_settings.DefaultTab == "all");
+
+            RbThemeDark.IsChecked = !string.Equals(_settings.ThemeMode, "light", StringComparison.OrdinalIgnoreCase);
+            RbThemeLight.IsChecked = string.Equals(_settings.ThemeMode, "light", StringComparison.OrdinalIgnoreCase);
+
+            string surf = (_settings.SurfaceMode ?? "neutral").ToLowerInvariant();
+            RbSurfaceNeutral.IsChecked = (surf == "neutral");
+            RbSurfaceAccent.IsChecked = (surf == "accent");
+            RbSurfaceCustom.IsChecked = (surf == "custom");
+            PanelTintStrength.Visibility = (surf == "accent") ? Visibility.Visible : Visibility.Collapsed;
+            SliderTintStrength.Value = Math.Clamp(_settings.SurfaceTintStrength, 0, 100);
+            TxtTintStrengthVal.Text = $"{_settings.SurfaceTintStrength}%";
+            PanelCustomBgInput.Visibility = (surf == "custom") ? Visibility.Visible : Visibility.Collapsed;
+            TxtCustomBgHex.Text = _settings.CustomBackgroundColor ?? "#141415";
+            ChkShowCardBorders.IsChecked = _settings.ShowCardBorders;
+            ChkShowControlBorders.IsChecked = _settings.ShowControlBorders;
+            ChkShowSectionDividers.IsChecked = _settings.ShowSectionDividers;
+            ChkShowSidebarDivider.IsChecked = _settings.ShowSidebarDivider;
+            ChkUseSeamlessTitleBar.IsChecked = _settings.UseSeamlessTitleBar;
+            ChkShowWindowBorder.IsChecked = _settings.ShowWindowBorder;
+            ChkShowWindowBorder.IsEnabled = _settings.UseSeamlessTitleBar;
+            ChkShowSidebarIcon.IsChecked = _settings.ShowSidebarIcon;
             RbDefDisplay.IsChecked = (_settings.DefaultTab == "display");
             RbDefColor.IsChecked = (_settings.DefaultTab == "color");
             RbDefGaming.IsChecked = (_settings.DefaultTab == "gaming");
@@ -648,12 +777,602 @@ namespace KtcMonitorControl
             _settings.LazyLoadCategories = ChkLazyLoad.IsChecked == true;
             _settings.ShowPresetsInFavorites = ChkShowPresetsInFavorites.IsChecked == true;
             _settings.HideWindowsModeInHeader = ChkHideWindowsModeInHeader.IsChecked == true;
+            _settings.RememberWindowSize = ChkRememberWindowSize.IsChecked == true;
             _settings.EnableDiagnosticLogging = ChkEnableLogging.IsChecked == true;
             _loggingEnabled = _settings.EnableDiagnosticLogging;
             _settings.Save();
             SetLoadingState(_isLoading);
             UpdateHeaderBadge(_cachedState);
             SetStatus("App settings saved.");
+        }
+
+        private static readonly (string Name, string Hex)[] BuiltInAccents =
+        {
+            ("Blue", "#5B9CF6"),
+            ("Rose", "#D94B75"),
+            ("Amber", "#E5944D"),
+            ("Sage", "#4CC38A"),
+            ("Violet", "#9B8AFB"),
+            ("Mono", "#EDEDED")
+        };
+
+        private static bool TryParseHexColor(string? input, out System.Windows.Media.Color color, out string normalizedHex)
+        {
+            color = default;
+            normalizedHex = "";
+            if (string.IsNullOrWhiteSpace(input)) return false;
+            string s = input.Trim();
+            if (!s.StartsWith("#")) s = "#" + s;
+            if (s.Length != 7) return false;
+            try
+            {
+                if (System.Windows.Media.ColorConverter.ConvertFromString(s) is System.Windows.Media.Color parsed)
+                {
+                    color = parsed;
+                    normalizedHex = $"#{parsed.R:X2}{parsed.G:X2}{parsed.B:X2}";
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static System.Windows.Media.Color BlendColor(System.Windows.Media.Color a, System.Windows.Media.Color b, double t)
+        {
+            byte Lerp(byte x, byte y) => (byte)Math.Clamp(Math.Round(x + (y - x) * t), 0, 255);
+            return System.Windows.Media.Color.FromRgb(Lerp(a.R, b.R), Lerp(a.G, b.G), Lerp(a.B, b.B));
+        }
+
+        private static System.Windows.Media.Color ShiftColor(System.Windows.Media.Color c, int delta)
+        {
+            byte Clamp(int v) => (byte)Math.Clamp(v, 0, 255);
+            return System.Windows.Media.Color.FromRgb(Clamp(c.R + delta), Clamp(c.G + delta), Clamp(c.B + delta));
+        }
+
+        private void ApplyTheme(bool save)
+        {
+            if (!TryParseHexColor(_settings.AccentColor, out var accent, out string normAccent))
+            {
+                accent = System.Windows.Media.Color.FromRgb(0x5B, 0x9C, 0xF6);
+                normAccent = "#5B9CF6";
+                _settings.AccentColor = normAccent;
+            }
+
+            string themeMode = string.Equals(_settings.ThemeMode, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+            string surfMode = (_settings.SurfaceMode ?? "neutral").ToLowerInvariant();
+
+            System.Windows.Media.Color winBg;
+            bool isLight;
+
+            if (surfMode == "custom" && TryParseHexColor(_settings.CustomBackgroundColor, out var customBg, out string normBg))
+            {
+                winBg = customBg;
+                _settings.CustomBackgroundColor = normBg;
+                double bgLum = (0.299 * winBg.R + 0.587 * winBg.G + 0.114 * winBg.B) / 255.0;
+                isLight = bgLum > 0.55;
+            }
+            else if (themeMode == "light")
+            {
+                isLight = true;
+                var baseLight = System.Windows.Media.Color.FromRgb(0xF5, 0xF5, 0xF7);
+                double tintT = Math.Clamp(_settings.SurfaceTintStrength, 0, 100) / 100.0 * 0.16;
+                winBg = surfMode == "accent" ? BlendColor(baseLight, accent, tintT) : baseLight;
+            }
+            else
+            {
+                isLight = false;
+                var baseDark = System.Windows.Media.Color.FromRgb(0x14, 0x14, 0x15);
+                double tintT = Math.Clamp(_settings.SurfaceTintStrength, 0, 100) / 100.0 * 0.28;
+                winBg = surfMode == "accent"
+                    ? BlendColor(System.Windows.Media.Color.FromRgb(0x10, 0x10, 0x12), accent, tintT)
+                    : baseDark;
+            }
+
+            // Compute accent contrast foreground & subtle tinted states
+            double accentLum = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
+            // On Light theme, if accent is near-white (#EDEDED), darken it slightly for visibility on white cards
+            var effectiveAccent = (isLight && accentLum > 0.80)
+                ? System.Windows.Media.Color.FromRgb(0x27, 0x27, 0x2A)
+                : accent;
+            double effLum = (0.299 * effectiveAccent.R + 0.587 * effectiveAccent.G + 0.114 * effectiveAccent.B) / 255.0;
+            var accentFg = effLum > 0.58
+                ? System.Windows.Media.Color.FromRgb(0x11, 0x11, 0x12)
+                : System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF);
+
+            Resources["AccentBrush"] = new System.Windows.Media.SolidColorBrush(effectiveAccent);
+            Resources["AccentSubtleBrush"] = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb((byte)(isLight ? 0x1F : 0x26), effectiveAccent.R, effectiveAccent.G, effectiveAccent.B));
+            Resources["AccentBorderBrush"] = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb((byte)(isLight ? 0x80 : 0x99), effectiveAccent.R, effectiveAccent.G, effectiveAccent.B));
+            Resources["AccentForegroundBrush"] = new System.Windows.Media.SolidColorBrush(accentFg);
+
+            if (isLight)
+            {
+                Resources["WindowBackground"] = new System.Windows.Media.SolidColorBrush(winBg);
+                Resources["SidebarBackground"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -8));
+                Resources["SidebarBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -22));
+                Resources["CardBackground"] = new System.Windows.Media.SolidColorBrush(BlendColor(System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF), winBg, 0.18));
+                Resources["CardBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -22));
+                Resources["SubtleSurface"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -4));
+                Resources["ControlBackground"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -6));
+                Resources["ControlBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -28));
+                Resources["ButtonHover"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -14));
+                Resources["ButtonActive"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -20));
+                Resources["NavHoverBg"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -14));
+                Resources["NavActiveBg"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF));
+                Resources["SliderTrack"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -28));
+                Resources["SliderThumbFill"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x18, 0x18, 0x1B));
+                Resources["ScrollThumb"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -34));
+                Resources["ScrollThumbHover"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -56));
+                Resources["TextMain"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x18, 0x18, 0x1B));
+                Resources["TextSecondary"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x52, 0x52, 0x5B));
+                Resources["TextDim"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x71, 0x71, 0x7A));
+                Resources["WarningBg"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFE, 0xF6, 0xE7));
+                Resources["WarningBorder"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE5, 0xC5, 0x8A));
+                Resources["WarningText"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x8A, 0x5A, 0x12));
+                Resources["PositiveBg"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEA, 0xF7, 0xF0));
+                Resources["PositiveBorder"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xB5, 0xDF, 0xC7));
+            }
+            else
+            {
+                Resources["WindowBackground"] = new System.Windows.Media.SolidColorBrush(winBg);
+                Resources["SidebarBackground"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, -5));
+                Resources["SidebarBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +15));
+                Resources["CardBackground"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +6));
+                Resources["CardBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +20));
+                Resources["SubtleSurface"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +3));
+                Resources["ControlBackground"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +14));
+                Resources["ControlBorder"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +29));
+                Resources["ButtonHover"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +22));
+                Resources["ButtonActive"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +28));
+                Resources["NavHoverBg"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +7));
+                Resources["NavActiveBg"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +13));
+                Resources["SliderTrack"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +25));
+                Resources["SliderThumbFill"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xED, 0xED));
+                Resources["ScrollThumb"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +28));
+                Resources["ScrollThumbHover"] = new System.Windows.Media.SolidColorBrush(ShiftColor(winBg, +48));
+                Resources["TextMain"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xED, 0xED));
+                Resources["TextSecondary"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xA1, 0xA1, 0xA6));
+                Resources["TextDim"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x7C, 0x7C, 0x84));
+                Resources["WarningBg"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x24, 0x1E, 0x14));
+                Resources["WarningBorder"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x4A, 0x3A, 0x1E));
+                Resources["WarningText"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE6, 0xC3, 0x7A));
+                Resources["PositiveBg"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x16, 0x22, 0x1C));
+                Resources["PositiveBorder"] = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x26, 0x40, 0x32));
+            }
+
+            if (TxtActiveAccentHex != null) TxtActiveAccentHex.Text = normAccent;
+            // Apply each border toggle independently without altering surface brightness
+            Resources["SidebarDividerBrush"] = Resources["SidebarBorder"];
+            if (SidebarPanel != null)
+            {
+                SidebarPanel.BorderThickness = _settings.ShowSidebarDivider ? new Thickness(0, 0, 1, 0) : new Thickness(0);
+            }
+            if (IconSidebarBrand != null)
+            {
+                IconSidebarBrand.Visibility = _settings.ShowSidebarIcon ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (TxtSidebarBrandSub != null)
+            {
+                TxtSidebarBrandSub.Margin = _settings.ShowSidebarIcon ? new Thickness(26, 0, 0, 14) : new Thickness(0, 0, 0, 14);
+            }
+            if (!_settings.ShowCardBorders)
+            {
+                Resources["CardBorder"] = System.Windows.Media.Brushes.Transparent;
+            }
+            if (!_settings.ShowControlBorders)
+            {
+                Resources["ControlBorder"] = System.Windows.Media.Brushes.Transparent;
+                Resources["AccentBorderBrush"] = System.Windows.Media.Brushes.Transparent;
+            }
+            if (!_settings.ShowSectionDividers)
+            {
+                Resources["SidebarBorder"] = System.Windows.Media.Brushes.Transparent;
+            }
+            if (TxtCustomAccentHex != null && !TxtCustomAccentHex.IsKeyboardFocused) TxtCustomAccentHex.Text = normAccent;
+            if (PreviewCustomAccent != null) PreviewCustomAccent.Background = new System.Windows.Media.SolidColorBrush(effectiveAccent);
+            if (PreviewCustomBg != null) PreviewCustomBg.Background = new System.Windows.Media.SolidColorBrush(winBg);
+
+            UpdateWindowTitleBarTheme();
+
+            if (save)
+            {
+                _settings.Save();
+                RenderAccentSwatches();
+                RenderSavedThemes();
+                BuildFavoritesPickerUi();
+                RenderPresetsUi();
+            }
+        }
+
+        private void ApplyAccentColor(string? hex, bool save)
+        {
+            if (TryParseHexColor(hex, out _, out string norm))
+            {
+                _settings.AccentColor = norm;
+            }
+            ApplyTheme(save);
+            if (save) SetStatus($"Accent color set to {_settings.AccentColor}");
+        }
+
+        private void RbThemeMode_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || sender is not RadioButton rb || rb.Tag is not string mode) return;
+            _settings.ThemeMode = mode;
+            ApplyTheme(save: true);
+            SetStatus($"Theme set to {(mode == "light" ? "Light" : "Dark")}");
+        }
+
+        private void AppearanceToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            _settings.ShowCardBorders = ChkShowCardBorders.IsChecked == true;
+            _settings.ShowControlBorders = ChkShowControlBorders.IsChecked == true;
+            _settings.ShowSectionDividers = ChkShowSectionDividers.IsChecked == true;
+            _settings.ShowSidebarDivider = ChkShowSidebarDivider.IsChecked == true;
+            _settings.UseSeamlessTitleBar = ChkUseSeamlessTitleBar.IsChecked == true;
+            _settings.ShowWindowBorder = ChkShowWindowBorder.IsChecked == true;
+            _settings.ShowSidebarIcon = ChkShowSidebarIcon.IsChecked == true;
+            ApplyTheme(save: true);
+        }
+
+        private void RbSurfaceMode_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || sender is not RadioButton rb || rb.Tag is not string mode) return;
+            _settings.SurfaceMode = mode;
+            if (PanelTintStrength != null)
+                PanelTintStrength.Visibility = (mode == "accent") ? Visibility.Visible : Visibility.Collapsed;
+            if (PanelCustomBgInput != null)
+                PanelCustomBgInput.Visibility = (mode == "custom") ? Visibility.Visible : Visibility.Collapsed;
+            if (mode != "custom" && _colorPickerTarget == "bg" && PanelColorPicker != null)
+                PanelColorPicker.Visibility = Visibility.Collapsed;
+            ApplyTheme(save: true);
+            SetStatus($"Background surface set to {rb.Content}");
+        }
+
+        private void SliderTintStrength_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_isInitialized || _isUpdatingUi) return;
+            int val = (int)Math.Round(SliderTintStrength.Value);
+            _settings.SurfaceTintStrength = Math.Clamp(val, 0, 100);
+            if (TxtTintStrengthVal != null) TxtTintStrengthVal.Text = $"{_settings.SurfaceTintStrength}%";
+            ApplyTheme(save: true);
+        }
+
+        private static (double h, double s, double l) RgbToHsl(System.Windows.Media.Color c)
+        {
+            double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            double l = (max + min) / 2.0;
+            double d = max - min;
+            if (d < 1e-6) return (0, 0, l * 100.0);
+            double s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+            double h;
+            if (max == r) h = ((g - b) / d + (g < b ? 6.0 : 0.0)) * 60.0;
+            else if (max == g) h = ((b - r) / d + 2.0) * 60.0;
+            else h = ((r - g) / d + 4.0) * 60.0;
+            return (h, s * 100.0, l * 100.0);
+        }
+
+        private static System.Windows.Media.Color HslToRgb(double h, double sPercent, double lPercent)
+        {
+            double s = Math.Clamp(sPercent, 0, 100) / 100.0;
+            double l = Math.Clamp(lPercent, 0, 100) / 100.0;
+            double c = (1.0 - Math.Abs(2.0 * l - 1.0)) * s;
+            double x = c * (1.0 - Math.Abs((h / 60.0) % 2.0 - 1.0));
+            double m = l - c / 2.0;
+            double r1, g1, b1;
+            if (h < 60) { r1 = c; g1 = x; b1 = 0; }
+            else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
+            else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
+            else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
+            else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
+            else { r1 = c; g1 = 0; b1 = x; }
+            return System.Windows.Media.Color.FromRgb(
+                (byte)Math.Clamp(Math.Round((r1 + m) * 255.0), 0, 255),
+                (byte)Math.Clamp(Math.Round((g1 + m) * 255.0), 0, 255),
+                (byte)Math.Clamp(Math.Round((b1 + m) * 255.0), 0, 255));
+        }
+
+        private void OpenColorPicker(string target)
+        {
+            if (PanelColorPicker == null) return;
+            if (PanelColorPicker.Visibility == Visibility.Visible && _colorPickerTarget == target)
+            {
+                PanelColorPicker.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _colorPickerTarget = target;
+            TxtColorPickerTitle.Text = target == "bg" ? "Pick Background Color" : "Pick Accent Color";
+            string hex = target == "bg" ? (_settings.CustomBackgroundColor ?? "#141415") : (_settings.AccentColor ?? "#5B9CF6");
+            if (TryParseHexColor(hex, out var col, out _))
+            {
+                var (h, s, l) = RgbToHsl(col);
+                _isUpdatingColorPicker = true;
+                try
+                {
+                    SliderPickHue.Value = h;
+                    SliderPickSat.Value = s;
+                    SliderPickLight.Value = Math.Clamp(l, 5, 95);
+                }
+                finally { _isUpdatingColorPicker = false; }
+            }
+            PanelColorPicker.Visibility = Visibility.Visible;
+        }
+
+        private void PreviewCustomAccent_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) => OpenColorPicker("accent");
+        private void BtnPickAccentColor_Click(object sender, RoutedEventArgs e) => OpenColorPicker("accent");
+        private void PreviewCustomBg_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) => OpenColorPicker("bg");
+        private void BtnPickBgColor_Click(object sender, RoutedEventArgs e) => OpenColorPicker("bg");
+        private void BtnCloseColorPicker_Click(object sender, RoutedEventArgs e)
+        {
+            if (PanelColorPicker != null) PanelColorPicker.Visibility = Visibility.Collapsed;
+        }
+
+        private void SliderColorPicker_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_isInitialized || _isUpdatingUi || _isUpdatingColorPicker) return;
+            var col = HslToRgb(SliderPickHue.Value, SliderPickSat.Value, SliderPickLight.Value);
+            string hex = $"#{col.R:X2}{col.G:X2}{col.B:X2}";
+            if (_colorPickerTarget == "bg")
+            {
+                _settings.SurfaceMode = "custom";
+                _settings.CustomBackgroundColor = hex;
+                if (TxtCustomBgHex != null) TxtCustomBgHex.Text = hex;
+                ApplyTheme(save: true);
+            }
+            else
+            {
+                _settings.AccentColor = hex;
+                if (TxtCustomAccentHex != null) TxtCustomAccentHex.Text = hex;
+                ApplyTheme(save: true);
+            }
+        }
+
+        private void RenderSavedThemes()
+        {
+            if (PanelSavedThemes == null) return;
+            PanelSavedThemes.Children.Clear();
+
+            if (_settings.SavedThemes.Count == 0)
+            {
+                PanelSavedThemes.Children.Add(new TextBlock
+                {
+                    Text = "No saved themes yet",
+                    FontSize = (double)FindResource("FontCaption"),
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextDim"),
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+                return;
+            }
+
+            foreach (var theme in _settings.SavedThemes)
+            {
+                var t = theme;
+                TryParseHexColor(t.AccentColor, out var accCol, out _);
+                var bgPreviewCol = t.SurfaceMode == "custom" && TryParseHexColor(t.CustomBackgroundColor, out var cbg, out _)
+                    ? cbg
+                    : (t.ThemeMode == "light" ? System.Windows.Media.Color.FromRgb(0xF5, 0xF5, 0xF7) : System.Windows.Media.Color.FromRgb(0x16, 0x16, 0x18));
+
+                var bgChip = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(4),
+                    Background = new System.Windows.Media.SolidColorBrush(bgPreviewCol),
+                    BorderBrush = (System.Windows.Media.Brush)FindResource("ControlBorder"),
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Child = new System.Windows.Shapes.Ellipse
+                    {
+                        Width = 7,
+                        Height = 7,
+                        Fill = new System.Windows.Media.SolidColorBrush(accCol),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                var label = new TextBlock
+                {
+                    Text = t.Name,
+                    FontSize = (double)FindResource("FontCaption"),
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextMain"),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                stack.Children.Add(bgChip);
+                stack.Children.Add(label);
+
+                var btn = new Button
+                {
+                    Content = stack,
+                    Style = (Style)FindResource("QuickButton"),
+                    Padding = new Thickness(10, 6, 12, 6),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    ToolTip = $"{t.ThemeMode} · {t.SurfaceMode} ({t.SurfaceTintStrength}%) · {t.AccentColor} (right-click to remove)"
+                };
+                btn.Click += (s, e) =>
+                {
+                    _settings.ThemeMode = t.ThemeMode;
+                    _settings.SurfaceMode = t.SurfaceMode;
+                    _settings.SurfaceTintStrength = t.SurfaceTintStrength;
+                    _settings.CustomBackgroundColor = t.CustomBackgroundColor;
+                    _settings.AccentColor = t.AccentColor;
+                    _settings.ShowCardBorders = t.ShowCardBorders;
+                    _settings.ShowControlBorders = t.ShowControlBorders;
+                    _settings.ShowSectionDividers = t.ShowSectionDividers;
+                    _settings.ShowSidebarDivider = t.ShowSidebarDivider;
+                    _settings.UseSeamlessTitleBar = t.UseSeamlessTitleBar;
+                    _settings.ShowWindowBorder = t.ShowWindowBorder;
+                    _settings.ShowSidebarIcon = t.ShowSidebarIcon;
+                    _isUpdatingUi = true;
+                    try { SyncAppSettingsUi(); } finally { _isUpdatingUi = false; }
+                    ApplyTheme(save: true);
+                    SetStatus($"Applied theme '{t.Name}'");
+                };
+                btn.MouseRightButtonUp += (s, e) =>
+                {
+                    _settings.SavedThemes.RemoveAll(x => x.Id == t.Id);
+                    _settings.Save();
+                    RenderSavedThemes();
+                    SetStatus($"Removed saved theme '{t.Name}'");
+                    e.Handled = true;
+                };
+                PanelSavedThemes.Children.Add(btn);
+            }
+        }
+
+        private void BtnSaveTheme_Click(object sender, RoutedEventArgs e)
+        {
+            string name = TxtNewThemeName?.Text.Trim() ?? "";
+            if (string.IsNullOrEmpty(name))
+            {
+                string modeLabel = string.Equals(_settings.ThemeMode, "light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark";
+                name = $"{modeLabel} {_settings.AccentColor}";
+            }
+            _settings.SavedThemes.Add(new SavedTheme
+            {
+                Name = name,
+                ThemeMode = _settings.ThemeMode,
+                SurfaceMode = _settings.SurfaceMode,
+                SurfaceTintStrength = _settings.SurfaceTintStrength,
+                CustomBackgroundColor = _settings.CustomBackgroundColor,
+                AccentColor = _settings.AccentColor,
+                ShowCardBorders = _settings.ShowCardBorders,
+                ShowControlBorders = _settings.ShowControlBorders,
+                ShowSectionDividers = _settings.ShowSectionDividers,
+                ShowSidebarDivider = _settings.ShowSidebarDivider,
+                UseSeamlessTitleBar = _settings.UseSeamlessTitleBar,
+                ShowWindowBorder = _settings.ShowWindowBorder,
+                ShowSidebarIcon = _settings.ShowSidebarIcon
+            });
+            _settings.Save();
+            if (TxtNewThemeName != null) TxtNewThemeName.Text = "";
+            RenderSavedThemes();
+            SetStatus($"Saved theme '{name}'");
+        }
+
+        private void TxtCustomBgHex_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (PreviewCustomBg == null || TxtCustomBgHex == null) return;
+            if (TryParseHexColor(TxtCustomBgHex.Text, out var col, out _))
+            {
+                PreviewCustomBg.Background = new System.Windows.Media.SolidColorBrush(col);
+            }
+        }
+
+        private void BtnApplyCustomBg_Click(object sender, RoutedEventArgs e)
+        {
+            if (TxtCustomBgHex == null) return;
+            if (!TryParseHexColor(TxtCustomBgHex.Text, out _, out string norm))
+            {
+                SetStatus("Enter a valid hex background color (e.g. #121820 or #F4F1EA)");
+                return;
+            }
+            _settings.SurfaceMode = "custom";
+            _settings.CustomBackgroundColor = norm;
+            ApplyTheme(save: true);
+            SetStatus($"Background color set to {norm}");
+        }
+
+        private void RenderAccentSwatches()
+        {
+            if (PanelAccentSwatches == null) return;
+            PanelAccentSwatches.Children.Clear();
+
+            string current = _settings.AccentColor ?? "#5B9CF6";
+
+            void AddSwatch(string label, string hex, bool isCustom)
+            {
+                if (!TryParseHexColor(hex, out var col, out string norm)) return;
+                bool isSelected = string.Equals(norm, current, StringComparison.OrdinalIgnoreCase);
+
+                var dot = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 14,
+                    Height = 14,
+                    Fill = new System.Windows.Media.SolidColorBrush(col),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var text = new TextBlock
+                {
+                    Text = label,
+                    FontSize = (double)FindResource("FontCaption"),
+                    Foreground = (System.Windows.Media.Brush)FindResource(isSelected ? "TextMain" : "TextSecondary"),
+                    FontWeight = isSelected ? FontWeights.Medium : FontWeights.Normal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                stack.Children.Add(dot);
+                stack.Children.Add(text);
+
+                var btn = new Button
+                {
+                    Content = stack,
+                    Style = (Style)FindResource("QuickButton"),
+                    Padding = new Thickness(10, 6, 12, 6),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    ToolTip = isCustom ? $"{norm} (right-click to remove)" : $"{label} ({norm})"
+                };
+
+                if (isSelected)
+                {
+                    btn.BorderBrush = (System.Windows.Media.Brush)FindResource("AccentBorderBrush");
+                    btn.Background = (System.Windows.Media.Brush)FindResource("AccentSubtleBrush");
+                }
+
+                btn.Click += (s, e) => ApplyAccentColor(norm, save: true);
+
+                if (isCustom)
+                {
+                    btn.MouseRightButtonUp += (s, e) =>
+                    {
+                        _settings.CustomAccentColors.RemoveAll(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase));
+                        _settings.Save();
+                        RenderAccentSwatches();
+                        SetStatus($"Removed custom accent {norm}");
+                        e.Handled = true;
+                    };
+                }
+
+                PanelAccentSwatches.Children.Add(btn);
+            }
+
+            foreach (var (name, hex) in BuiltInAccents)
+            {
+                AddSwatch(name, hex, isCustom: false);
+            }
+            foreach (var customHex in _settings.CustomAccentColors)
+            {
+                AddSwatch(customHex.ToUpperInvariant(), customHex, isCustom: true);
+            }
+        }
+
+        private void TxtCustomAccentHex_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (PreviewCustomAccent == null || TxtCustomAccentHex == null) return;
+            if (TryParseHexColor(TxtCustomAccentHex.Text, out var col, out _))
+            {
+                PreviewCustomAccent.Background = new System.Windows.Media.SolidColorBrush(col);
+            }
+        }
+
+        private void BtnAddCustomAccent_Click(object sender, RoutedEventArgs e)
+        {
+            if (TxtCustomAccentHex == null) return;
+            if (!TryParseHexColor(TxtCustomAccentHex.Text, out _, out string norm))
+            {
+                SetStatus("Enter a valid hex color (e.g. #4F9CF9)");
+                return;
+            }
+
+            bool isBuiltIn = BuiltInAccents.Any(b => string.Equals(b.Hex, norm, StringComparison.OrdinalIgnoreCase));
+            if (!isBuiltIn && !_settings.CustomAccentColors.Contains(norm, StringComparer.OrdinalIgnoreCase))
+            {
+                _settings.CustomAccentColors.Add(norm);
+            }
+            ApplyAccentColor(norm, save: true);
         }
 
         private void UpdateHeaderBadge(MonitorStateSnapshot data)
@@ -665,17 +1384,14 @@ namespace KtcMonitorControl
                 ? $"{data.HwResWidth}×{data.HwResHeight} @ {(data.VerticalFreqX100 / 100.0).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}Hz"
                 : winStr;
 
-            TxtSidebarMonitorInfo.Text = $"KTC M27P6S\nMode: {scalerStr}";
-            TxtSidebarMonitorInfo.Foreground = System.Windows.Media.Brushes.LightGreen;
-            TxtHeaderBadge.Foreground = (System.Windows.Media.Brush)FindResource("AccentTeal");
-
+            TxtSidebarMonitorInfo.Foreground = (System.Windows.Media.Brush)FindResource("TextSecondary");
             if (_settings.HideWindowsModeInHeader)
             {
-                TxtHeaderBadge.Text = $"{scalerStr} / {hdrTag}";
+                TxtSidebarMonitorInfo.Text = $"Scaler: {scalerStr}";
             }
             else
             {
-                TxtHeaderBadge.Text = $"Scaler: {scalerStr}  |  Win: {winStr} / {hdrTag}";
+                TxtSidebarMonitorInfo.Text = $"Scaler: {scalerStr}\nWin: {winStr} {hdrTag}";
             }
         }
 
@@ -718,6 +1434,7 @@ namespace KtcMonitorControl
             PanelPresetsList.Children.Clear();
 
             var accentStyle = (Style)FindResource("AccentButton");
+            var presetChipStyle = (Style)FindResource("PresetChipButton");
             var quickStyle = (Style)FindResource("QuickButton");
             var cardStyle = (Style)FindResource("CardPanel");
             var bodyFont = (double)FindResource("FontBody");
@@ -727,12 +1444,12 @@ namespace KtcMonitorControl
             {
                 var p = preset;
 
-                // 1. Compact one-click button for Favorites Quick Presets strip
+                // 1. Compact one-click button for Favorites Quick Presets strip (quiet chip, no emoji)
                 var stripBtn = new Button
                 {
-                    Content = $"⚡ {p.Name}",
-                    Style = accentStyle,
-                    Margin = new Thickness(0, 0, 8, 6),
+                    Content = p.Name,
+                    Style = presetChipStyle,
+                    Margin = new Thickness(0, 0, 8, 8),
                     ToolTip = p.BuildSummary()
                 };
                 stripBtn.Click += async (s, e) => await ApplyPresetAsync(p);
@@ -749,8 +1466,8 @@ namespace KtcMonitorControl
                 {
                     Text = p.Name,
                     FontSize = bodyFont,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = System.Windows.Media.Brushes.White
+                    FontWeight = FontWeights.Medium,
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextMain")
                 });
                 infoStack.Children.Add(new TextBlock
                 {
@@ -769,15 +1486,17 @@ namespace KtcMonitorControl
                     VerticalAlignment = VerticalAlignment.Center
                 };
 
-                var btnApply = new Button { Content = "Apply", Style = accentStyle, Margin = new Thickness(0, 0, 6, 0) };
+                var secondaryStyle = (Style)FindResource("SecondaryButton");
+
+                var btnApply = new Button { Content = "Apply", Style = accentStyle, Margin = new Thickness(0, 0, 8, 0) };
                 btnApply.Click += async (s, e) => await ApplyPresetAsync(p);
                 btnStack.Children.Add(btnApply);
 
-                var btnEdit = new Button { Content = "Edit", Style = quickStyle, Padding = new Thickness(10, 6, 10, 6), FontSize = bodyFont, Foreground = System.Windows.Media.Brushes.White, Margin = new Thickness(0, 0, 6, 0) };
+                var btnEdit = new Button { Content = "Edit", Style = secondaryStyle, Margin = new Thickness(0, 0, 8, 0) };
                 btnEdit.Click += (s, e) => OpenPresetEditor(p, p);
                 btnStack.Children.Add(btnEdit);
 
-                var btnDelete = new Button { Content = "Delete", Style = quickStyle, Padding = new Thickness(10, 6, 10, 6), FontSize = bodyFont, Foreground = System.Windows.Media.Brushes.IndianRed };
+                var btnDelete = new Button { Content = "Delete", Style = secondaryStyle, Foreground = (System.Windows.Media.Brush)FindResource("StatusNegative"), Margin = new Thickness(0) };
                 btnDelete.Click += (s, e) =>
                 {
                     _settings.Presets.RemoveAll(x => x.Id == p.Id);
@@ -934,6 +1653,11 @@ namespace KtcMonitorControl
 
                 SetStatus($"Preset '{preset.Name}' applied.");
                 Log($"Preset '{preset.Name}' applied successfully.");
+
+                if (preset.DualMode == 1 && _settings.AutoApplyFhdIntegerScaling)
+                {
+                    ScheduleAutoFhdIntegerApply(1500);
+                }
             }
             catch (Exception ex)
             {
@@ -1302,9 +2026,10 @@ namespace KtcMonitorControl
 
                 if (data == null || !data.Connected)
                 {
-                    TxtSidebarMonitorInfo.Text = "Monitor not detected.\nCheck cable or DDC/CI in OSD.";
-                    TxtSidebarMonitorInfo.Foreground = System.Windows.Media.Brushes.OrangeRed;
-                    SetStatus("Monitor not responding. Click Refresh to retry.");
+                    var negBrush = (System.Windows.Media.Brush)FindResource("StatusNegative");
+                    TxtSidebarMonitorInfo.Text = "Not detected\nCheck DDC/CI";
+                    TxtSidebarMonitorInfo.Foreground = negBrush;
+                    SetStatus("Monitor not responding. Click Refresh to retry");
                     SetLoadingState(false);
                     return;
                 }
@@ -1456,7 +2181,7 @@ namespace KtcMonitorControl
                 // Color
                 if (Has("colortemp"))
                 {
-                    RbTempPreset.IsChecked = (data.ColorTemp == 0);
+                    RbTempPreset.IsChecked = (data.ColorTemp == 5 || data.ColorTemp == 0);
                     RbTempNormal.IsChecked = (data.ColorTemp == 1);
                     RbTempWarm.IsChecked = (data.ColorTemp == 2);
                     RbTempCool.IsChecked = (data.ColorTemp == 3);
@@ -1549,6 +2274,26 @@ namespace KtcMonitorControl
                     RbCross9.IsChecked = (data.Crosshair == 9);
                     RbCross10.IsChecked = (data.Crosshair == 10);
 
+                    PanelAiCrossControls.IsEnabled = data.AiCrosshairSupported;
+                    PanelAiCrossControls.Opacity = data.AiCrosshairSupported ? 1.0 : 0.45;
+                    BadgeAiCrossUnsupported.Visibility = Visibility.Visible;
+                    TxtAiCrossBadge.Text = data.AiCrosshairSupported ? "EUR-1.0.2 · Untested" : "OSD Only · EUR-1.0.2 (Untested)";
+                    TxtAiCrossSub.Text = data.AiCrosshairSupported
+                        ? "Auto-inverting reticle (FW EUR-1.0.2, untested; requires static Crosshair On, cleared when Crosshair is Off)."
+                        : "Auto-inverting reticle (requires static Crosshair On). Regulated in physical monitor OSD on FW EUR-1.0.1 (DDC/CI added in EUR-1.0.2, untested).";
+                    if (data.AiCrosshairSupported)
+                    {
+                        RbAiCross0.IsChecked = (data.AiCrosshair == 0);
+                        RbAiCross1.IsChecked = (data.AiCrosshair == 1);
+                        RbAiCross2.IsChecked = (data.AiCrosshair == 2);
+                    }
+                    else
+                    {
+                        RbAiCross0.IsChecked = false;
+                        RbAiCross1.IsChecked = false;
+                        RbAiCross2.IsChecked = false;
+                    }
+
                     RbFpsOff.IsChecked = (data.FpsCounter == 0);
                     RbFpsOn.IsChecked = (data.FpsCounter == 1);
                 }
@@ -1584,6 +2329,9 @@ namespace KtcMonitorControl
                     RbRgbMagenta.IsChecked = (data.RgbLight == 6);
                     RbRgbCyan.IsChecked = (data.RgbLight == 7);
                     RbRgbWhite.IsChecked = (data.RgbLight == 8);
+                    RbRgbMode9.IsChecked = (data.RgbLight == 9);
+                    RbRgbMode9.IsEnabled = data.IsEur102Firmware;
+                    RbRgbMode9.Opacity = data.IsEur102Firmware ? 1.0 : 0.45;
                 }
                 if (Has("localdimming"))
                 {
@@ -1600,30 +2348,67 @@ namespace KtcMonitorControl
                     RbKvmUsbB.IsChecked = (data.Kvm == 2);
                     RbKvmUsbC.IsChecked = (data.Kvm == 3);
                 }
-                if (Has("dualmode"))
+                if (Has("dualmode") || Has("fhdinteger"))
                 {
                     RbDm4K.IsChecked = (data.DualMode == 0);
                     RbDmFhd.IsChecked = (data.DualMode == 1);
+                    RbDmCrop245.IsChecked = (data.DualMode == 2);
+                    RbDmCrop245.IsEnabled = data.IsEur102Firmware;
+                    RbDmCrop245.Opacity = data.IsEur102Firmware ? 1.0 : 0.45;
+
+                    if (data.DualMode != 1)
+                    {
+                        SetFhdIntegerDisabledUi("Only in FHD 320Hz");
+                    }
+                    else
+                    {
+                        _ = RefreshFhdIntegerStatusAsync();
+                    }
                 }
                 if (Has("dcr"))
                 {
-                    RbDcrOff.IsChecked = (data.UsbSleep == 0);
-                    RbDcrOn.IsChecked = (data.UsbSleep >= 1);
+                    RbDcrOff.IsChecked = (data.Dcr == 0);
+                    RbDcrOn.IsChecked = (data.Dcr >= 1);
+                }
+                if (Has("usbsleep"))
+                {
+                    PanelUsbSleepControls.IsEnabled = data.UsbSleepSupported;
+                    PanelUsbSleepControls.Opacity = data.UsbSleepSupported ? 1.0 : 0.45;
+                    BadgeUsbSleepUnsupported.Visibility = Visibility.Visible;
+                    TxtUsbSleepBadge.Text = data.UsbSleepSupported ? "EUR-1.0.2 · Untested" : "OSD Only · EUR-1.0.2 (Untested)";
+                    TxtUsbSleepSub.Text = data.UsbSleepSupported
+                        ? "USB hub power behavior in monitor standby (FW EUR-1.0.2, untested)."
+                        : "Requires FW EUR-1.0.2 for DDC/CI (untested) — regulated in physical monitor OSD on EUR-1.0.1.";
+                    if (data.UsbSleepSupported)
+                    {
+                        RbUsbSleep0.IsChecked = (data.UsbSleep == 0);
+                        RbUsbSleep1.IsChecked = (data.UsbSleep == 1);
+                        RbUsbSleep2.IsChecked = (data.UsbSleep == 2);
+                    }
+                    else
+                    {
+                        RbUsbSleep0.IsChecked = false;
+                        RbUsbSleep1.IsChecked = false;
+                        RbUsbSleep2.IsChecked = false;
+                    }
                 }
                 if (Has("dsc"))
                 {
                     RbDscOff.IsChecked = (data.Dsc == 0);
                     RbDscOn.IsChecked = (data.Dsc >= 1);
+                    PanelDscControls.IsEnabled = data.IsEur102Firmware;
+                    PanelDscControls.Opacity = data.IsEur102Firmware ? 1.0 : 0.45;
+                    TxtDscBadge.Text = data.IsEur102Firmware ? "EUR-1.0.2 · Untested" : "Read-Only · EUR-1.0.2 (Untested)";
                 }
 
-                // Input & System
+                // Input & System (0x60 is strictly read-only: 15=DP, 16=Type-C, 17=HDMI 1, 18=HDMI 2; Auto stays in GUI to match physical OSD)
                 if (Has("input"))
                 {
-                    RbInputAuto.IsChecked = (data.InputSource == 0);
+                    RbInputAuto.IsChecked = false;
                     RbInputDp.IsChecked = (data.InputSource == 15);
                     RbInputHdmi1.IsChecked = (data.InputSource == 17);
                     RbInputHdmi2.IsChecked = (data.InputSource == 18);
-                    RbInputTypeC.IsChecked = (data.InputSource == 16 || data.InputSource == 27);
+                    RbInputTypeC.IsChecked = (data.InputSource == 16);
                 }
                 if (Has("language"))
                 {
@@ -1743,7 +2528,21 @@ namespace KtcMonitorControl
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
             string label = rb.ToolTip?.ToString() ?? rb.Content?.ToString() ?? $"Style {val}";
             SetStatus($"Setting Crosshair: {label}...");
-            await SendVcpAsync(DdcciHelper.VCP_CROSSHAIR, val, $"Crosshair: {label}");
+            bool ok = await SendVcpAsync(DdcciHelper.VCP_CROSSHAIR, val, $"Crosshair: {label}");
+            if (ok && val == 0 && _cachedState.AiCrosshairSupported)
+            {
+                // Firmware automatically clears AI Crosshair (0xF8) when Crosshair (0xD8) is turned Off
+                _cachedState.AiCrosshair = 0;
+                _isUpdatingUi = true;
+                try { RbAiCross0.IsChecked = true; } finally { _isUpdatingUi = false; }
+            }
+        }
+
+        private async void RbAiCrosshair_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
+            SetStatus($"Setting AI Crosshair: {rb.Content}...");
+            await SendVcpAsync(DdcciHelper.VCP_AI_CROSSHAIR, val, $"AI Crosshair: {rb.Content}");
         }
 
         private async void RbFpsDisplay_Click(object sender, RoutedEventArgs e)
@@ -1760,7 +2559,28 @@ namespace KtcMonitorControl
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
             if (_dualModeSwitchInProgress) return;
 
-            string label = val == 1 ? "FHD @ 320Hz" : "4K @ 160Hz";
+            if (val == 2)
+            {
+                var confirm = MessageBox.Show(
+                    "24.5\" Crop mode (VCP 0xE5 = 2) is an untested FW EUR-1.0.2 feature and causes a black screen on EUR-1.0.1.\n\nSwitch to 24.5\" Crop anyway?",
+                    "Untested EUR-1.0.2 Feature",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    _isUpdatingUi = true;
+                    try
+                    {
+                        RbDm4K.IsChecked = (_cachedState.DualMode == 0);
+                        RbDmFhd.IsChecked = (_cachedState.DualMode == 1);
+                        RbDmCrop245.IsChecked = (_cachedState.DualMode == 2);
+                    }
+                    finally { _isUpdatingUi = false; }
+                    return;
+                }
+            }
+
+            string label = val switch { 1 => "FHD @ 320Hz", 2 => "24.5\" Crop", _ => "4K @ 160Hz" };
             _dualModeSwitchInProgress = true;
             CancelPendingDisplayChange();
             CancelActiveRefresh();
@@ -1781,11 +2601,262 @@ namespace KtcMonitorControl
 
                 await Task.Delay(2200);
                 await WaitForMonitorAndReloadAsync($"Reconnecting after switch to {label}...");
+
+                if (val == 1 && _settings.AutoApplyFhdIntegerScaling)
+                {
+                    ScheduleAutoFhdIntegerApply(1500);
+                }
             }
             finally
             {
                 _lastDualModeCompleteUtc = DateTime.UtcNow;
                 _dualModeSwitchInProgress = false;
+            }
+        }
+
+        private void SystemEvents_DisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            if (_settings.AutoApplyFhdIntegerScaling && !_dualModeSwitchInProgress)
+            {
+                ScheduleAutoFhdIntegerApply(1500);
+            }
+        }
+
+        private void SystemEvents_PowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Resume && _settings.AutoApplyFhdIntegerScaling)
+            {
+                ScheduleAutoFhdIntegerApply(1800);
+            }
+        }
+
+        private void CancelPendingAutoInteger()
+        {
+            var old = Interlocked.Exchange(ref _autoIntegerCts, null);
+            if (old != null)
+            {
+                try { old.Cancel(); } catch { }
+                old.Dispose();
+            }
+        }
+
+        private void ScheduleAutoFhdIntegerApply(int delayMs)
+        {
+            CancelPendingAutoInteger();
+            var cts = new CancellationTokenSource();
+            _autoIntegerCts = cts;
+            var token = cts.Token;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(delayMs, token);
+                    if (token.IsCancellationRequested || _dualModeSwitchInProgress) return;
+
+                    HspOperationResult res;
+                    await _ddcGate.WaitAsync(token);
+                    try
+                    {
+                        res = _hsp.SetIntegerScaling(true);
+                        if (res.Status == HspModeStatus.AdminRequired && !token.IsCancellationRequested)
+                        {
+                            var mode = DdcciHelper.GetDisplayMode(_ddcci.SelectedDeviceName);
+                            if (mode.width == 1920 && mode.height == 1080)
+                            {
+                                res = await RunElevatedKtcFhdIntegerAsync(true);
+                            }
+                            else
+                            {
+                                res = new HspOperationResult(true, HspModeStatus.NotInDualModeFhd, VendorName: res.VendorName,
+                                    Message: "Available only in FHD 320Hz Dual-Mode");
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        _ddcGate.Release();
+                    }
+
+                    if (token.IsCancellationRequested) return;
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        ApplyHspResultToUi(res);
+                        if (res.Success && res.Status == HspModeStatus.IntegerNearestActive)
+                        {
+                            SetStatus($"Auto-applied Crisp 2×2 Integer Scaling ({res.VendorName})");
+                        }
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log($"ScheduleAutoFhdIntegerApply EXCEPTION: {ex.Message}"); }
+            }, token);
+        }
+
+        private void SetFhdIntegerDisabledUi(string badgeText)
+        {
+            if (PanelFhdIntegerControls == null) return;
+            PanelFhdIntegerControls.IsEnabled = false;
+            PanelFhdIntegerControls.Opacity = 0.45;
+            if (TxtFhdIntegerBadge != null) TxtFhdIntegerBadge.Text = badgeText;
+            bool prev = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                RbFhdIntOff.IsChecked = false;
+                RbFhdIntOn.IsChecked = false;
+            }
+            finally { _isUpdatingUi = prev; }
+        }
+
+        private async Task<HspOperationResult> RunElevatedKtcFhdIntegerAsync(bool enable)
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string cliPath = Path.Combine(baseDir, "ktc.exe");
+            if (!File.Exists(cliPath)) cliPath = Path.Combine(baseDir, "KtcQuickControl.exe");
+            if (!File.Exists(cliPath))
+            {
+                return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: "Intel IGCL",
+                    Message: "ktc.exe not found — please run KtcMonitorControl.exe as Administrator for Intel GPU.");
+            }
+
+            string arg = enable ? "--fhd-integer on" : "--fhd-integer off";
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = cliPath,
+                    Arguments = arg,
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                };
+                using var proc = System.Diagnostics.Process.Start(psi);
+                if (proc == null)
+                    return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: "Intel IGCL", Message: "Could not start elevated helper.");
+
+                await proc.WaitForExitAsync();
+                bool ok = proc.ExitCode == 0;
+                return new HspOperationResult(
+                    ok,
+                    ok ? (enable ? HspModeStatus.IntegerNearestActive : HspModeStatus.BilinearStock) : HspModeStatus.IoError,
+                    VendorName: "Intel IGCL",
+                    Message: ok
+                        ? (enable ? "Crisp 2×2 Integer Scaling enabled (0x00) via elevated helper" : "Restored Stock Bilinear (0x03) via elevated helper")
+                        : $"Elevated helper failed (exit code {proc.ExitCode})");
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: "Intel IGCL",
+                    Message: "Administrator elevation cancelled — no change applied.");
+            }
+            catch (Exception ex)
+            {
+                Log($"RunElevatedKtcFhdIntegerAsync EXCEPTION: {ex.Message}");
+                return new HspOperationResult(false, HspModeStatus.IoError, VendorName: "Intel IGCL", Message: ex.Message);
+            }
+        }
+
+        private void ApplyHspResultToUi(HspOperationResult res)
+        {
+            if (PanelFhdIntegerControls == null) return;
+            bool prev = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                switch (res.Status)
+                {
+                    case HspModeStatus.IntegerNearestActive:
+                        PanelFhdIntegerControls.IsEnabled = true;
+                        PanelFhdIntegerControls.Opacity = 1.0;
+                        RbFhdIntOn.IsChecked = true;
+                        RbFhdIntOff.IsChecked = false;
+                        TxtFhdIntegerBadge.Text = $"Active (0x00) · {res.VendorName}";
+                        break;
+                    case HspModeStatus.BilinearStock:
+                        PanelFhdIntegerControls.IsEnabled = true;
+                        PanelFhdIntegerControls.Opacity = 1.0;
+                        RbFhdIntOff.IsChecked = true;
+                        RbFhdIntOn.IsChecked = false;
+                        TxtFhdIntegerBadge.Text = $"Stock Bilinear (0x03) · {res.VendorName}";
+                        break;
+                    case HspModeStatus.NotInDualModeFhd:
+                        SetFhdIntegerDisabledUi("Only in FHD 320Hz");
+                        break;
+                    case HspModeStatus.AdminRequired:
+                        // Keep controls clickable on Intel: UAC will be requested via ktc.exe only when the user actually toggles!
+                        PanelFhdIntegerControls.IsEnabled = true;
+                        PanelFhdIntegerControls.Opacity = 1.0;
+                        RbFhdIntOff.IsChecked = false;
+                        RbFhdIntOn.IsChecked = false;
+                        TxtFhdIntegerBadge.Text = "Intel GPU (UAC on change)";
+                        break;
+                    case HspModeStatus.MonitorNotFound:
+                    case HspModeStatus.UnsupportedGpuOrNoTransport:
+                        SetFhdIntegerDisabledUi("GPU / EDID Unsupported");
+                        break;
+                    default:
+                        SetFhdIntegerDisabledUi("Unavailable");
+                        break;
+                }
+            }
+            finally { _isUpdatingUi = prev; }
+        }
+
+        private async Task RefreshFhdIntegerStatusAsync()
+        {
+            if (TxtFhdIntegerBadge != null) TxtFhdIntegerBadge.Text = "Checking...";
+            HspOperationResult res;
+            await _ddcGate.WaitAsync();
+            try
+            {
+                res = await Task.Run(() => _hsp.GetStatus());
+            }
+            finally
+            {
+                _ddcGate.Release();
+            }
+            ApplyHspResultToUi(res);
+        }
+
+        private async void RbFhdInteger_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int val)) return;
+            bool enable = val == 1;
+            PanelFhdIntegerControls.IsEnabled = false;
+            SetStatus(enable ? "Enabling Crisp 2×2 Integer Scaling (SC_BK23_16 = 0x00)..." : "Restoring Stock Bilinear (SC_BK23_16 = 0x03)...");
+
+            HspOperationResult res;
+            await _ddcGate.WaitAsync();
+            try
+            {
+                res = await Task.Run(() => _hsp.SetIntegerScaling(enable));
+                if (res.Status == HspModeStatus.AdminRequired)
+                {
+                    res = await RunElevatedKtcFhdIntegerAsync(enable);
+                }
+            }
+            finally
+            {
+                _ddcGate.Release();
+            }
+
+            ApplyHspResultToUi(res);
+            SetStatus(res.Message ?? (res.Success ? "Updated FHD Integer Scaling" : "FHD Integer Scaling failed"));
+        }
+
+        private void ChkAutoFhdInteger_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            _settings.AutoApplyFhdIntegerScaling = ChkAutoFhdInteger.IsChecked == true;
+            _settings.Save();
+            SetStatus(_settings.AutoApplyFhdIntegerScaling
+                ? "Auto-apply Crisp 2×2 Integer Scaling on FHD 320Hz enabled"
+                : "Auto-apply Crisp 2×2 Integer Scaling disabled");
+
+            if (_settings.AutoApplyFhdIntegerScaling && _cachedState.DualMode == 1)
+            {
+                ScheduleAutoFhdIntegerApply(250);
             }
         }
 
@@ -1796,18 +2867,49 @@ namespace KtcMonitorControl
             await SendVcpAsync(DdcciHelper.VCP_LOCAL_DIMMING, val, $"Local Dimming: {rb.Content}");
         }
 
-        private async void RbSmartUniformity_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
-            SetStatus($"Setting Smart Uniformity: {rb.Content}...");
-            await SendVcpAsync(DdcciHelper.VCP_SMART_UNIFORMITY, val, $"Smart Uniformity: {rb.Content}");
-        }
-
         private async void RbDsc_Click(object sender, RoutedEventArgs e)
         {
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
-            SetStatus($"Setting DSC: {rb.Content}...");
-            await SendVcpAsync(DdcciHelper.VCP_DSC, val, $"DSC: {rb.Content}");
+            if (_dualModeSwitchInProgress) return;
+
+            var confirm = MessageBox.Show(
+                $"Toggle DSC to {rb.Content} (VCP 0xDA)?\n\nThis is an untested FW EUR-1.0.2 feature that updates DPCD and triggers an HPD display reconnect (~4–5s). Disabling DSC limits bandwidth on DP 1.4.",
+                "Untested EUR-1.0.2 Feature (DSC)",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes)
+            {
+                _isUpdatingUi = true;
+                try
+                {
+                    RbDscOff.IsChecked = (_cachedState.Dsc == 0);
+                    RbDscOn.IsChecked = (_cachedState.Dsc >= 1);
+                }
+                finally { _isUpdatingUi = false; }
+                return;
+            }
+
+            _dualModeSwitchInProgress = true;
+            CancelPendingDisplayChange();
+            CancelActiveRefresh();
+            SetLoadingState(true);
+            try
+            {
+                SetStatus($"Setting DSC: {rb.Content} (reconnecting ~4–5s)...");
+                bool ok = await SendVcpAsync(DdcciHelper.VCP_DSC, val, $"DSC: {rb.Content}, waiting for monitor...");
+                if (!ok)
+                {
+                    SetLoadingState(false);
+                    return;
+                }
+                await Task.Delay(2200);
+                await WaitForMonitorAndReloadAsync($"Reconnecting after DSC {rb.Content}...");
+            }
+            finally
+            {
+                _lastDualModeCompleteUtc = DateTime.UtcNow;
+                _dualModeSwitchInProgress = false;
+            }
         }
 
         private async void RbHdr_Click(object sender, RoutedEventArgs e)
@@ -1835,7 +2937,7 @@ namespace KtcMonitorControl
         {
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
             SetStatus($"Setting DCR: {rb.Content}...");
-            await SendVcpAsync(DdcciHelper.VCP_USB_SLEEP, val, $"DCR: {rb.Content}");
+            await SendVcpAsync(DdcciHelper.VCP_DCR, val, $"DCR: {rb.Content}");
         }
 
         private async void RbUsbSleep_Click(object sender, RoutedEventArgs e)
@@ -2048,9 +3150,8 @@ namespace KtcMonitorControl
             _userBlueTimer?.Start();
         }
 
-        private async void BtnResetUserRgb_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> ResetUserRgbInternalAsync()
         {
-            if (!_isInitialized) return;
             _userRedTimer?.Stop();
             _userGreenTimer?.Stop();
             _userBlueTimer?.Stop();
@@ -2064,12 +3165,22 @@ namespace KtcMonitorControl
             }
             finally { _isUpdatingUi = false; }
 
-            await SendMultipleVcpAsync(new[]
+            if (await SendVcpAsync(DdcciHelper.VCP_RESET_USER_RGB, 1, "Reset User RGB to 50"))
+                return true;
+
+            Log("1-shot User RGB reset (0x0A) failed -> falling back to per-channel writes.");
+            return await SendMultipleVcpAsync(new[]
             {
                 (DdcciHelper.VCP_COLOR_TEMP_RED, 50u),
                 (DdcciHelper.VCP_COLOR_TEMP_GREEN, 50u),
                 (DdcciHelper.VCP_COLOR_TEMP_BLUE, 50u)
             }, "Reset User RGB to 50");
+        }
+
+        private async void BtnResetUserRgb_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            await ResetUserRgbInternalAsync();
         }
 
         private async void RbGamma_Click(object sender, RoutedEventArgs e)
@@ -2099,9 +3210,8 @@ namespace KtcMonitorControl
             _hueTimer?.Start();
         }
 
-        private async void BtnResetHue_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> ResetHueInternalAsync()
         {
-            if (!_isInitialized) return;
             _hueTimer?.Stop();
 
             _isUpdatingUi = true;
@@ -2116,7 +3226,11 @@ namespace KtcMonitorControl
             }
             finally { _isUpdatingUi = false; }
 
-            await SendMultipleVcpAsync(new[]
+            if (await SendVcpAsync(DdcciHelper.VCP_RESET_HUE, 1, "Reset 6-Axis Hue to 50"))
+                return true;
+
+            Log("1-shot 6-Axis Hue reset (0xEC) failed -> falling back to per-channel writes.");
+            return await SendMultipleVcpAsync(new[]
             {
                 (DdcciHelper.VCP_HUE_RED, 50u),
                 (DdcciHelper.VCP_HUE_GREEN, 50u),
@@ -2125,6 +3239,12 @@ namespace KtcMonitorControl
                 (DdcciHelper.VCP_HUE_MAGENTA, 50u),
                 (DdcciHelper.VCP_HUE_YELLOW, 50u)
             }, "Reset 6-Axis Hue to 50");
+        }
+
+        private async void BtnResetHue_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            await ResetHueInternalAsync();
         }
 
         private void SliderSat_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -2147,9 +3267,8 @@ namespace KtcMonitorControl
             _satTimer?.Start();
         }
 
-        private async void BtnResetSat_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> ResetSatInternalAsync()
         {
-            if (!_isInitialized) return;
             _satTimer?.Stop();
 
             _isUpdatingUi = true;
@@ -2164,7 +3283,11 @@ namespace KtcMonitorControl
             }
             finally { _isUpdatingUi = false; }
 
-            await SendMultipleVcpAsync(new[]
+            if (await SendVcpAsync(DdcciHelper.VCP_RESET_SAT, 1, "Reset 6-Axis Saturation to 50"))
+                return true;
+
+            Log("1-shot 6-Axis Saturation reset (0xCE) failed -> falling back to per-channel writes.");
+            return await SendMultipleVcpAsync(new[]
             {
                 (DdcciHelper.VCP_SAT_RED, 50u),
                 (DdcciHelper.VCP_SAT_GREEN, 50u),
@@ -2173,6 +3296,24 @@ namespace KtcMonitorControl
                 (DdcciHelper.VCP_SAT_MAGENTA, 50u),
                 (DdcciHelper.VCP_SAT_YELLOW, 50u)
             }, "Reset 6-Axis Saturation to 50");
+        }
+
+        private async void BtnResetSat_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            await ResetSatInternalAsync();
+        }
+
+        private async void BtnResetAllColor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            SetStatus("Resetting User RGB, 6-Axis Hue, and 6-Axis Saturation to 50...");
+            bool okRgb = await ResetUserRgbInternalAsync();
+            bool okHue = await ResetHueInternalAsync();
+            bool okSat = await ResetSatInternalAsync();
+            SetStatus(okRgb && okHue && okSat
+                ? "Reset all color calibration channels to 50"
+                : "Reset all color calibration finished (partial DDC/CI error)");
         }
 
         private async void RbLowBlue_Click(object sender, RoutedEventArgs e)
@@ -2192,12 +3333,7 @@ namespace KtcMonitorControl
         #endregion
 
         #region Input Handlers
-        private async void RbInputSource_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
-            SetStatus($"Switching Input Source to {rb.Content}...");
-            await SendVcpAsync(DdcciHelper.VCP_INPUT_SOURCE, val, $"Input Source: {rb.Content}");
-        }
+        // VCP 0x60 SET is strictly disabled due to confirmed firmware bug in 0x00490C27 (EUR-1.0.1 / EUR-1.0.2).
         #endregion
 
         #region System Handlers
@@ -2240,13 +3376,6 @@ namespace KtcMonitorControl
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
             SetStatus($"Setting OSD Transparency: {rb.Content}...");
             await SendVcpAsync(DdcciHelper.VCP_OSD_TRANSPARENCY, val, $"OSD Transparency: {rb.Content}");
-        }
-
-        private async void RbOsdRotation_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !uint.TryParse(rb.Tag?.ToString(), out uint val)) return;
-            SetStatus($"Setting OSD Rotation: {rb.Content}...");
-            await SendVcpAsync(DdcciHelper.VCP_OSD_ROTATION, val, $"OSD Rotation: {rb.Content}");
         }
 
         private async void RbOsdStyle_Click(object sender, RoutedEventArgs e)
@@ -2301,7 +3430,14 @@ namespace KtcMonitorControl
             if (res != MessageBoxResult.Yes) return;
 
             SetStatus("Resetting Color settings...");
-            await SendVcpAsync(DdcciHelper.VCP_RESET_COLOR, 1, "Color settings reset");
+            bool ok = await SendVcpAsync(DdcciHelper.VCP_RESET_COLOR, 1, "Color settings reset");
+            if (!ok)
+            {
+                Log("MCCS Reset Color (0x08) failed -> falling back to User RGB / Hue / Saturation resets.");
+                await ResetUserRgbInternalAsync();
+                await ResetHueInternalAsync();
+                await ResetSatInternalAsync();
+            }
             await Task.Delay(600);
             _loadedFeatures.Remove("colortemp");
             _loadedFeatures.Remove("gamma");
@@ -2382,6 +3518,49 @@ namespace KtcMonitorControl
         private void SetStatus(string msg)
         {
             TxtStatus.Text = $"{DateTime.Now:HH:mm:ss} — {msg}";
+        }
+    }
+
+    public static class PopupPlacementHelper
+    {
+        public static readonly DependencyProperty ForceLeftAlignProperty =
+            DependencyProperty.RegisterAttached(
+                "ForceLeftAlign",
+                typeof(bool),
+                typeof(PopupPlacementHelper),
+                new PropertyMetadata(false, OnForceLeftAlignChanged));
+
+        public static bool GetForceLeftAlign(DependencyObject obj) => (bool)obj.GetValue(ForceLeftAlignProperty);
+        public static void SetForceLeftAlign(DependencyObject obj, bool value) => obj.SetValue(ForceLeftAlignProperty, value);
+
+        private static void OnForceLeftAlignChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is System.Windows.Controls.Primitives.Popup popup)
+            {
+                if ((bool)e.NewValue)
+                {
+                    popup.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+                    popup.CustomPopupPlacementCallback = LeftAlignCallback;
+                }
+                else
+                {
+                    popup.CustomPopupPlacementCallback = null;
+                }
+            }
+        }
+
+        private static System.Windows.Controls.Primitives.CustomPopupPlacement[] LeftAlignCallback(
+            Size popupSize, Size targetSize, Point offset)
+        {
+            return new[]
+            {
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                    new Point(-8, targetSize.Height),
+                    System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                    new Point(-8, -popupSize.Height + 10),
+                    System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
+            };
         }
     }
 }

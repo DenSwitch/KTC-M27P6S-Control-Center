@@ -54,6 +54,8 @@ namespace KtcMonitorControl
         public uint Overdrive { get; set; }
         public uint Timer { get; set; }
         public uint Crosshair { get; set; }
+        public uint AiCrosshair { get; set; }
+        public bool AiCrosshairSupported { get; set; }
         public uint FpsCounter { get; set; }
         public uint LowInputLag { get; set; }
         public uint Dac { get; set; }
@@ -63,9 +65,12 @@ namespace KtcMonitorControl
         public uint RgbLight { get; set; }
         public uint LocalDimming { get; set; }
         public uint Kvm { get; set; }
+        public uint Dcr { get; set; }
         public uint UsbSleep { get; set; }
+        public bool UsbSleepSupported { get; set; }
+        public bool Eur102Probed { get; set; }
+        public bool IsEur102Firmware => UsbSleepSupported || AiCrosshairSupported;
         public uint DualMode { get; set; }
-        public uint SmartUniformity { get; set; }
         public uint Dsc { get; set; }
 
         // Input & System
@@ -75,7 +80,6 @@ namespace KtcMonitorControl
         public uint OsdVPos { get; set; } = 50;
         public uint OsdTimeout { get; set; } = 15;
         public uint OsdTransparency { get; set; } = 0;
-        public uint OsdRotation { get; set; } = 1;
         public uint OsdStyle { get; set; } = 2;
         public uint LedIndicator { get; set; }
         public uint Volume { get; set; }
@@ -109,7 +113,7 @@ namespace KtcMonitorControl
         {
             get
             {
-                string primary = IsPrimary ? " ★" : "";
+                string primary = IsPrimary ? " · Primary" : "";
                 string suffix = IsCompatible ? "" : " — Unsupported";
                 string dev = string.IsNullOrEmpty(ShortDevice) ? "" : $" ({ShortDevice}{primary})";
                 return $"{FriendlyName}{dev}{suffix}";
@@ -330,6 +334,7 @@ namespace KtcMonitorControl
         public const byte VCP_OVERDRIVE = 0xE0;
         public const byte VCP_TIMER = 0xAF;
         public const byte VCP_CROSSHAIR = 0xD8;
+        public const byte VCP_AI_CROSSHAIR = 0xF8; // 0=Off, 1, 2 (EUR-1.0.2+; auto-cleared when 0xD8=0)
         public const byte VCP_FPS_DISPLAY = 0xE4;
         public const byte VCP_LOW_INPUT_LAG = 0xE2;
         public const byte VCP_DAC_MPRT = 0xE1;
@@ -340,8 +345,10 @@ namespace KtcMonitorControl
         public const byte VCP_HDR = 0xE9;          // 0=Off, 1=Display HDR, 2=HDR Game, 3=HDR Cinema, 4=HDR 600
         public const byte VCP_RGB_LIGHT = 0xD1;    // 0=Off, 1=Breathing, 2=Red, 3=Green, 4=Blue, 5=Yellow, 6=Magenta, 7=Cyan, 8=White
         public const byte VCP_KVM = 0xD9;          // 0=Off, 1=Auto, 2=USB UP, 3=Type-C USB 2.0
-        public const byte VCP_USB_SLEEP = 0xF3;
-        public const byte VCP_SMART_UNIFORMITY = 0xED;
+        public const byte VCP_DCR = 0xF3;          // 0=Off, 1=On (Dynamic Contrast Ratio)
+        public const byte VCP_USB_SLEEP = 0xF0;    // 0..2 (USB Sleep Power, EUR-1.0.2+)
+        // Note: Smart Uniformity, Halo Control, and OSD Rotation (+0x02CB) are confirmed OSD-only in firmware
+        // (0xED is an alias of Adaptive-Sync 0xCF; 0xAA is a read-only MCCS stub).
         public const byte VCP_DSC = 0xDA;
         public const byte VCP_DDCCI_STATUS = 0xDF;
 
@@ -379,6 +386,11 @@ namespace KtcMonitorControl
         public const byte VCP_SAT_BLUE = 93;     // 0x5D
         public const byte VCP_SAT_MAGENTA = 94;  // 0x5E
 
+        // 1-Shot Color Calibration Resets (write 1 -> resets all channels to 50 in a single I2C transaction)
+        public const byte VCP_RESET_USER_RGB = 0x0A;
+        public const byte VCP_RESET_HUE = 0xEC;
+        public const byte VCP_RESET_SAT = 0xCE;
+
         // VCP Codes: Input & System
         public const byte VCP_INPUT_SOURCE = 0x60;
         public const byte VCP_OSD_LANGUAGE = 0xCB;
@@ -387,7 +399,6 @@ namespace KtcMonitorControl
         public const byte VCP_OSD_V_POS = 0xAD;
         public const byte VCP_OSD_TIMEOUT = 0x3F;
         public const byte VCP_OSD_TRANSPARENCY = 0xA7;
-        public const byte VCP_OSD_ROTATION = 0xAA;
         public const byte VCP_OSD_STYLE = 0xBE;
         public const byte VCP_LED_INDICATOR = 0xEA;
         public const byte VCP_VOLUME = 0x63;
@@ -403,6 +414,7 @@ namespace KtcMonitorControl
         public const byte VCP_H_FREQ = 0xAC;               // Hz/100 (kHz * 100)
         public const byte VCP_V_FREQ = 0xAE;               // Hz * 100
         public const byte VCP_DEVICE_ID = 0xBD;
+        public const byte VCP_KTC_SIGNATURE = 0xEF;        // Read-only KTC signature (max == 0x55CC)
 
         private readonly object _i2cLock = new();
         private readonly Mutex _crossProcessMutex = new(false, SharedI2cMutexName);
@@ -706,9 +718,13 @@ namespace KtcMonitorControl
                         {
                             if (ct.IsCancellationRequested) break;
                             if (!candidates[i].phys.HasValue) continue;
-                            bool bdOk = GetVcpInternal(candidates[i].phys!.Value.hPhysicalMonitor, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
-                            _log?.Invoke($"RefreshMonitors: Pass2 candidate[{i}] bdOk={bdOk}(val={cur})");
-                            if (bdOk && cur == 100)
+                            IntPtr hPhys = candidates[i].phys!.Value.hPhysicalMonitor;
+                            bool bdOk = GetVcpInternal(hPhys, VCP_DEVICE_ID, out uint cur, out _, attempts: 2, ct);
+                            bool efOk = bdOk && cur == 100 &&
+                                        GetVcpInternal(hPhys, VCP_KTC_SIGNATURE, out _, out uint efMax, attempts: 1, ct) &&
+                                        efMax == 0x55CC;
+                            _log?.Invoke($"RefreshMonitors: Pass2 candidate[{i}] bdOk={bdOk}(val={cur}) efSig={efOk}");
+                            if (efOk)
                             {
                                 candidates[i].entry.IsCompatible = true;
                             }
@@ -909,6 +925,11 @@ namespace KtcMonitorControl
 
         public bool GetVcp(byte code, out uint current, CancellationToken ct = default)
         {
+            return GetVcp(code, out current, attempts: 3, ct);
+        }
+
+        public bool GetVcp(byte code, out uint current, int attempts, CancellationToken ct = default)
+        {
             current = 0;
             lock (_i2cLock)
             {
@@ -916,7 +937,7 @@ namespace KtcMonitorControl
                 if (!AcquireCrossProcessLock(5000, ct)) return false;
                 try
                 {
-                    return GetVcpInternal(_targetPhysicalMonitor!.Value.hPhysicalMonitor, code, out current, out _, attempts: 3, ct);
+                    return GetVcpInternal(_targetPhysicalMonitor!.Value.hPhysicalMonitor, code, out current, out _, attempts: attempts, ct);
                 }
                 finally
                 {
@@ -982,6 +1003,21 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_V_FREQ, out uint hdrVf)) state.VerticalFreqX100 = hdrVf;
             if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
+            // Probe EUR-1.0.2 firmware signature once per snapshot (0xF0 / 0xF8 exist only in EUR-1.0.2)
+            if (!state.Eur102Probed && !ct.IsCancellationRequested)
+            {
+                state.Eur102Probed = true;
+                if (GetVcp(VCP_USB_SLEEP, out uint probeSleep, attempts: 1, ct))
+                {
+                    state.UsbSleepSupported = true;
+                    state.UsbSleep = probeSleep;
+                }
+                else
+                {
+                    state.UsbSleepSupported = false;
+                }
+            }
+
             bool Need(string key) => featureKeys.Contains(key);
 
             // Display
@@ -1009,6 +1045,16 @@ namespace KtcMonitorControl
                 if (ReadReg(VCP_TIMER, out uint timer)) state.Timer = timer;
                 if (ReadReg(VCP_CROSSHAIR, out uint cross)) state.Crosshair = cross;
                 if (ReadReg(VCP_FPS_DISPLAY, out uint fps)) state.FpsCounter = fps;
+                // EUR-1.0.2+ optional VCP: single-attempt probe, never increments consecutiveFailures
+                if (!ct.IsCancellationRequested && GetVcp(VCP_AI_CROSSHAIR, out uint aiCross, attempts: 1, ct))
+                {
+                    state.AiCrosshairSupported = true;
+                    state.AiCrosshair = aiCross;
+                }
+                else
+                {
+                    state.AiCrosshairSupported = false;
+                }
             }
             if (Need("lag") && ReadReg(VCP_LOW_INPUT_LAG, out uint lag)) state.LowInputLag = lag;
             if (Need("dac") && ReadReg(VCP_DAC_MPRT, out uint dac)) state.Dac = dac;
@@ -1019,9 +1065,21 @@ namespace KtcMonitorControl
             if (Need("rgb") && ReadReg(VCP_RGB_LIGHT, out uint rgb)) state.RgbLight = rgb;
             if (Need("localdimming") && ReadReg(VCP_LOCAL_DIMMING, out uint ld)) state.LocalDimming = ld;
             if (Need("kvm") && ReadReg(VCP_KVM, out uint kvm)) state.Kvm = kvm;
-            if ((Need("usbsleep") || Need("dcr")) && ReadReg(VCP_USB_SLEEP, out uint sleep)) state.UsbSleep = sleep;
-            if (Need("dualmode") && ReadReg(VCP_DUAL_MODE, out uint dm)) state.DualMode = dm;
-            if (Need("uniformity") && ReadReg(VCP_SMART_UNIFORMITY, out uint uni)) state.SmartUniformity = uni;
+            if (Need("dcr") && ReadReg(VCP_DCR, out uint dcr)) state.Dcr = dcr;
+            if (Need("usbsleep"))
+            {
+                // EUR-1.0.2+ optional VCP: single-attempt probe, never increments consecutiveFailures
+                if (!ct.IsCancellationRequested && GetVcp(VCP_USB_SLEEP, out uint sleep, attempts: 1, ct))
+                {
+                    state.UsbSleepSupported = true;
+                    state.UsbSleep = sleep;
+                }
+                else
+                {
+                    state.UsbSleepSupported = false;
+                }
+            }
+            if ((Need("dualmode") || Need("fhdinteger")) && ReadReg(VCP_DUAL_MODE, out uint dm)) state.DualMode = dm;
             if (Need("dsc") && ReadReg(VCP_DSC, out uint dsc)) state.Dsc = dsc;
             if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
@@ -1149,6 +1207,21 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_V_FREQ, out uint hdrVf)) state.VerticalFreqX100 = hdrVf;
             if (IsReallyDisconnected()) return HandlePollAbort(ct);
 
+            // Probe EUR-1.0.2 firmware signature once per snapshot (0xF0 / 0xF8 exist only in EUR-1.0.2)
+            if (!state.Eur102Probed && !ct.IsCancellationRequested)
+            {
+                state.Eur102Probed = true;
+                if (GetVcp(VCP_USB_SLEEP, out uint probeSleep, attempts: 1, ct))
+                {
+                    state.UsbSleepSupported = true;
+                    state.UsbSleep = probeSleep;
+                }
+                else
+                {
+                    state.UsbSleepSupported = false;
+                }
+            }
+
             // Display
             if (ReadReg(VCP_BRIGHTNESS, out uint br) && br > 0) state.Brightness = br;
             if (ReadReg(VCP_CONTRAST, out uint contrast) && contrast > 0) state.Contrast = contrast;
@@ -1174,6 +1247,15 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_TIMER, out uint timer)) state.Timer = timer;
             if (ReadReg(VCP_CROSSHAIR, out uint cross)) state.Crosshair = cross;
             if (ReadReg(VCP_FPS_DISPLAY, out uint fps)) state.FpsCounter = fps;
+            if (!ct.IsCancellationRequested && GetVcp(VCP_AI_CROSSHAIR, out uint aiCross, attempts: 1, ct))
+            {
+                state.AiCrosshairSupported = true;
+                state.AiCrosshair = aiCross;
+            }
+            else
+            {
+                state.AiCrosshairSupported = false;
+            }
             if (ReadReg(VCP_LOW_INPUT_LAG, out uint lag)) state.LowInputLag = lag;
             if (ReadReg(VCP_DAC_MPRT, out uint dac)) state.Dac = dac;
             if (IsReallyDisconnected()) return HandlePollAbort(ct);
@@ -1183,9 +1265,17 @@ namespace KtcMonitorControl
             if (ReadReg(VCP_RGB_LIGHT, out uint rgb)) state.RgbLight = rgb;
             if (ReadReg(VCP_LOCAL_DIMMING, out uint ld)) state.LocalDimming = ld;
             if (ReadReg(VCP_KVM, out uint kvm)) state.Kvm = kvm;
-            if (ReadReg(VCP_USB_SLEEP, out uint sleep)) state.UsbSleep = sleep;
+            if (ReadReg(VCP_DCR, out uint dcr)) state.Dcr = dcr;
+            if (!ct.IsCancellationRequested && GetVcp(VCP_USB_SLEEP, out uint sleep, attempts: 1, ct))
+            {
+                state.UsbSleepSupported = true;
+                state.UsbSleep = sleep;
+            }
+            else
+            {
+                state.UsbSleepSupported = false;
+            }
             if (ReadReg(VCP_DUAL_MODE, out uint dm)) state.DualMode = dm;
-            if (ReadReg(VCP_SMART_UNIFORMITY, out uint uni)) state.SmartUniformity = uni;
             if (ReadReg(VCP_DSC, out uint dsc)) state.Dsc = dsc;
             if (IsReallyDisconnected()) return HandlePollAbort(ct);
 

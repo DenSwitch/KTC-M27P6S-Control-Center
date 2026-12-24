@@ -2,6 +2,7 @@
 bin/
 obj/
 KtcControl-App/
+_test_*/
 
 # Local runtime logs & user settings
 *.log
@@ -25,6 +26,7 @@ swiftshader/
 *.bin
 *.dat
 *.ico
+!KtcMonitorControl/app.ico
 KTC-Monitor Control Center.exe
 Uninstall KTC-Monitor Control Center.exe
 LICENSE.electron.txt
