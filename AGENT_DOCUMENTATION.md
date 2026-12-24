@@ -43,7 +43,7 @@ KTC-M27P6S-Control-Center/
 │   ├── MainWindow.xaml.cs            # In-process DDC/CI, theme engine, presets, auto-apply FHD integer
 │   ├── DdcciHelper.cs                # In-process DDC/CI engine, DisplayConfig EDID naming, EUR-1.0.2 probes
 │   ├── HspScalingService.cs          # Multi-GPU raw I2C (NVAPI/ADL2/IGCL) for FHD 320Hz 2x2 Integer Scaling
-│   ├── AppSettings.cs                # Persistent settings, SavedTheme, UserPreset models
+│   ├── AppSettings.cs                # Persistent settings, SavedTheme, dynamic UserPreset + 51-setting PresetSettingCatalog
 │   ├── app.ico                       # Minimal geometric monitor icon (16/32/48/256px)
 │   ├── App.xaml / App.xaml.cs        # Unhandled exception capture & logging
 │   └── KtcMonitorControl.csproj
@@ -306,9 +306,10 @@ powershell -ExecutionPolicy Bypass -File .\build_and_publish.ps1
    - In automated agent sessions on Windows, running raw `$` variables in PowerShell commands via subshell runners may cause variable interpolation/stripping. Always execute multi-line automation from `.ps1` files.
 2. **Never Remove I2C Pacing:**
    - Do NOT reduce the `Thread.Sleep(20..45)` delays in `GetVcpSafe` or `SetVcpSafe`. Faster requests will corrupt monitor memory or cause missed commands.
-3. **Keep GUI Matching OSD:**
+3. **Keep GUI Matching OSD & Keep `PresetSettingCatalog` in Sync (Exact OSD Order):**
    - If adding or reordering settings, always follow the exact order and naming of the physical monitor OSD:
      `Display` → `Color` → `Gaming Setup` → `Advanced Settings` → `Input` → `System Set`.
+   - **Mandatory:** Whenever a new writable monitor setting/feature is added to the app, also register it in `PresetSettingCatalog.All` in `KtcMonitorControl/AppSettings.cs` **in the exact same category and card order** as the sidebar/OSD (`Display` → `Color` → `Gaming` → `Advanced` → `System`, matching each section's top-to-bottom order), using `ApplyOrder` separately for hardware-safe write sequencing.
 4. **Log Diagnostics:**
    - Diagnostic logging (`gui.log`, auto-rotated to `gui.log.old` at 256 KB) is **off by default** and enabled via `App Settings → Enable diagnostic logging` (`EnableDiagnosticLogging` in `settings.json`).
 5. **Respect Permanent Hard-Block List & `EUR-1.0.1` Compatibility:**

@@ -1967,124 +1967,28 @@
                         <!-- Dynamic list of user presets -->
                         <StackPanel x:Name="PanelPresetsList"/>
 
-                        <!-- Inline Preset Editor -->
+                        <!-- Inline Dynamic Preset Editor -->
                         <Border x:Name="BorderPresetEditor" Style="{StaticResource CardPanel}" Visibility="Collapsed" BorderBrush="{DynamicResource AccentBorderBrush}">
                             <StackPanel>
                                 <TextBlock x:Name="TxtPresetEditorTitle" Text="Edit Preset" FontSize="{StaticResource FontTitle}" FontWeight="SemiBold" Foreground="{DynamicResource TextMain}" Margin="0,0,0,12"/>
 
-                                <TextBlock Text="Preset Name" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}" Margin="0,0,0,3"/>
-                                <TextBox x:Name="TxtPresetName" Style="{StaticResource DarkTextBox}" Margin="0,0,0,12"/>
+                                <TextBlock Text="Preset Name" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="TxtPresetName" Style="{StaticResource DarkTextBox}" Margin="0,0,0,14"/>
 
-                                <Grid>
+                                <TextBlock Text="Settings in this Preset" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}" Margin="0,0,0,6"/>
+                                <StackPanel x:Name="PanelPresetSettingRows" Margin="0,0,0,8"/>
+
+                                <!-- Add Setting Bar -->
+                                <Grid Margin="0,4,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="12"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-
-                                    <!-- Left Column -->
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Dual-Mode" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetDualMode" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="4K @ 160Hz" Tag="0"/>
-                                            <ComboBoxItem Content="FHD @ 320Hz" Tag="1"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Brightness (0–100, leave empty to keep)" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <TextBox x:Name="TxtPresetBrightness" Style="{StaticResource DarkTextBox}" Margin="0,2,0,8"/>
-
-                                        <TextBlock Text="Contrast (0–100, leave empty to keep)" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <TextBox x:Name="TxtPresetContrast" Style="{StaticResource DarkTextBox}" Margin="0,2,0,8"/>
-
-                                        <TextBlock Text="Dynamic Clarity (DAC)" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetDac" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="DAC+" Tag="1"/>
-                                            <ComboBoxItem Content="DAC Pro" Tag="2"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Overdrive" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetOverdrive" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="Standard" Tag="1"/>
-                                            <ComboBoxItem Content="Advanced" Tag="2"/>
-                                            <ComboBoxItem Content="Ultra Fast" Tag="3"/>
-                                            <ComboBoxItem Content="Dynamic Overdrive" Tag="4"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Local Dimming" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetLocalDimming" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="Auto" Tag="1"/>
-                                            <ComboBoxItem Content="Low" Tag="4"/>
-                                            <ComboBoxItem Content="Standard" Tag="2"/>
-                                            <ComboBoxItem Content="High" Tag="3"/>
-                                        </ComboBox>
-                                    </StackPanel>
-
-                                    <!-- Right Column -->
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Adaptive-Sync" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetSync" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="On" Tag="1"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Low Input Lag" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetLag" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="On" Tag="1"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="HDR" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetHdr" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off" Tag="0"/>
-                                            <ComboBoxItem Content="Display HDR" Tag="1"/>
-                                            <ComboBoxItem Content="HDR Game" Tag="2"/>
-                                            <ComboBoxItem Content="HDR Cinema" Tag="3"/>
-                                            <ComboBoxItem Content="HDR 600" Tag="4"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Professional Mode" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetProfMode" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Native" Tag="0"/>
-                                            <ComboBoxItem Content="sRGB" Tag="1"/>
-                                            <ComboBoxItem Content="DCI-P3" Tag="2"/>
-                                            <ComboBoxItem Content="Adobe RGB" Tag="3"/>
-                                            <ComboBoxItem Content="BT.2020" Tag="4"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Color Temperature" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetColorTemp" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Preset" Tag="5"/>
-                                            <ComboBoxItem Content="Normal" Tag="1"/>
-                                            <ComboBoxItem Content="Warm" Tag="2"/>
-                                            <ComboBoxItem Content="Cool" Tag="3"/>
-                                            <ComboBoxItem Content="User" Tag="4"/>
-                                        </ComboBox>
-
-                                        <TextBlock Text="Low Blue Light" FontSize="{StaticResource FontCaption}" Foreground="{DynamicResource TextDim}"/>
-                                        <ComboBox x:Name="CmbPresetLowBlue" Style="{StaticResource DarkComboBox}">
-                                            <ComboBoxItem Content="(Keep unchanged)" Tag=""/>
-                                            <ComboBoxItem Content="Off (0%)" Tag="0"/>
-                                            <ComboBoxItem Content="25%" Tag="25"/>
-                                            <ComboBoxItem Content="50%" Tag="50"/>
-                                            <ComboBoxItem Content="75%" Tag="75"/>
-                                            <ComboBoxItem Content="100%" Tag="100"/>
-                                        </ComboBox>
-                                    </StackPanel>
+                                    <ComboBox x:Name="CmbAddPresetSetting" Grid.Column="0" Style="{StaticResource DarkComboBox}" Margin="0,0,8,0"/>
+                                    <Button Grid.Column="1" Content="+ Add Setting" Style="{StaticResource SecondaryButton}" Click="BtnAddPresetSetting_Click" Margin="0"/>
                                 </Grid>
 
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
                                     <Button Content="Cancel" Style="{StaticResource SecondaryButton}" Click="BtnCancelPresetEditor_Click" Margin="0,0,8,0"/>
                                     <Button Content="Save Preset" Style="{StaticResource AccentButton}" Click="BtnSavePresetEditor_Click"/>
                                 </StackPanel>

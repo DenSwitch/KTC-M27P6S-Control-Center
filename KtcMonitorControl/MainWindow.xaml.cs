@@ -34,6 +34,7 @@ namespace KtcMonitorControl
         private bool _isLoading = false;
         private int _refreshGeneration = 0;
         private string? _editingPresetId = null;
+        private readonly Dictionary<string, uint> _editingPresetSettings = new(StringComparer.OrdinalIgnoreCase);
 
         private CancellationTokenSource? _refreshCts;
         private CancellationTokenSource? _displayChangeCts;
@@ -1533,13 +1534,15 @@ namespace KtcMonitorControl
         {
             if (_dualModeSwitchInProgress) return;
 
+            preset.MigrateLegacyFields();
             Log($"Applying preset '{preset.Name}': {preset.BuildSummary()}");
             CancelActiveRefresh();
             CancelPendingDisplayChange();
             SetLoadingState(true);
 
-            bool changingDualMode = preset.DualMode.HasValue &&
-                (!_loadedFeatures.Contains("dualmode") || _cachedState.DualMode != preset.DualMode.Value);
+            bool hasDualMode = preset.Settings.TryGetValue("dualmode", out uint targetDm);
+            bool changingDualMode = hasDualMode &&
+                (!_loadedFeatures.Contains("dualmode") || _cachedState.DualMode != targetDm);
 
             if (changingDualMode)
             {
@@ -1551,7 +1554,6 @@ namespace KtcMonitorControl
                 // Step 1: If Dual-Mode is changing, switch it FIRST and wait for DP PHY + target resolution + scaler settle
                 if (changingDualMode)
                 {
-                    uint targetDm = preset.DualMode!.Value;
                     string dmLabel = targetDm == 1 ? "FHD @ 320Hz" : "4K @ 160Hz";
                     SetStatus($"Preset '{preset.Name}': switching Dual-Mode to {dmLabel}...");
                     bool dmOk = await SendVcpAsync(DdcciHelper.VCP_DUAL_MODE, targetDm, $"Preset '{preset.Name}': waiting for {dmLabel}...");
@@ -1581,22 +1583,16 @@ namespace KtcMonitorControl
                     }
                 }
 
-                // Step 2: Apply remaining settings in hardware-safe order:
-                //   a) Sync / HDR / Mode toggles first (may unlock DAC or Brightness)
-                //   b) DAC (backlight strobe) before Brightness, with a brief settle pause
-                //   c) Brightness / Contrast / Color last so DAC or Local Dimming doesn't overwrite them
+                // Step 2: Apply remaining VCP settings in hardware-safe ApplyOrder
                 var cmds = new List<(byte code, uint val, int settleMs)>();
-                if (preset.AdaptiveSync.HasValue) cmds.Add((DdcciHelper.VCP_ADAPTIVE_SYNC, preset.AdaptiveSync.Value, 80));
-                if (preset.Hdr.HasValue) cmds.Add((DdcciHelper.VCP_HDR, preset.Hdr.Value, 120));
-                if (preset.ProfMode.HasValue) cmds.Add((DdcciHelper.VCP_PROFESSIONAL_MODE, preset.ProfMode.Value, 80));
-                if (preset.LowInputLag.HasValue) cmds.Add((DdcciHelper.VCP_LOW_INPUT_LAG, preset.LowInputLag.Value, 60));
-                if (preset.Overdrive.HasValue) cmds.Add((DdcciHelper.VCP_OVERDRIVE, preset.Overdrive.Value, 60));
-                if (preset.LocalDimming.HasValue) cmds.Add((DdcciHelper.VCP_LOCAL_DIMMING, preset.LocalDimming.Value, 100));
-                if (preset.Dac.HasValue) cmds.Add((DdcciHelper.VCP_DAC_MPRT, preset.Dac.Value, 180));
-                if (preset.ColorTemp.HasValue) cmds.Add((DdcciHelper.VCP_COLOR_TEMP, preset.ColorTemp.Value, 60));
-                if (preset.LowBlue.HasValue) cmds.Add((DdcciHelper.VCP_LOW_BLUE_LIGHT, preset.LowBlue.Value, 60));
-                if (preset.Brightness.HasValue) cmds.Add((DdcciHelper.VCP_BRIGHTNESS, Math.Clamp(preset.Brightness.Value, 0u, 100u), 60));
-                if (preset.Contrast.HasValue) cmds.Add((DdcciHelper.VCP_CONTRAST, Math.Clamp(preset.Contrast.Value, 0u, 100u), 60));
+                foreach (var def in PresetSettingCatalog.All.OrderBy(d => d.ApplyOrder))
+                {
+                    if (def.Key == "dualmode" || def.Key == "fhdinteger" || !def.VcpCode.HasValue) continue;
+                    if (!preset.Settings.TryGetValue(def.Key, out uint val)) continue;
+                    if (def.RequiresEur102 && !_cachedState.IsEur102Firmware) continue;
+                    if (def.IsNumeric) val = Math.Clamp(val, def.Min, def.Max);
+                    cmds.Add((def.VcpCode.Value, val, def.SettleMs));
+                }
 
                 if (cmds.Count > 0)
                 {
@@ -1640,7 +1636,33 @@ namespace KtcMonitorControl
                     }
                 }
 
-                // Step 3: Invalidate cache and refresh active tab if it shows monitor controls
+                // Step 3: Apply Crisp 2×2 Integer Scaling (FHD 320Hz) if explicitly specified in preset
+                bool hasExplicitFhdInt = preset.Settings.TryGetValue("fhdinteger", out uint targetFhdInt);
+                if (hasExplicitFhdInt)
+                {
+                    bool enableInt = targetFhdInt == 1;
+                    if (changingDualMode) await Task.Delay(500);
+                    SetStatus($"Preset '{preset.Name}': setting FHD 320Hz scaling to {(enableInt ? "Crisp 2×2 Integer" : "Stock Bilinear")}...");
+                    HspOperationResult hspRes;
+                    await _ddcGate.WaitAsync();
+                    try
+                    {
+                        hspRes = await Task.Run(() => _hsp.SetIntegerScaling(enableInt));
+                        if (hspRes.Status == HspModeStatus.AdminRequired)
+                        {
+                            var mode = DdcciHelper.GetDisplayMode(_ddcci.SelectedDeviceName);
+                            if (mode.width == 1920 && mode.height == 1080)
+                                hspRes = await RunElevatedKtcFhdIntegerAsync(enableInt);
+                        }
+                    }
+                    finally
+                    {
+                        _ddcGate.Release();
+                    }
+                    ApplyHspResultToUi(hspRes);
+                }
+
+                // Step 4: Invalidate cache and refresh active tab if it shows monitor controls
                 _loadedFeatures.Clear();
                 if (_activeTab != "presets" && _activeTab != "appsettings")
                 {
@@ -1654,7 +1676,7 @@ namespace KtcMonitorControl
                 SetStatus($"Preset '{preset.Name}' applied.");
                 Log($"Preset '{preset.Name}' applied successfully.");
 
-                if (preset.DualMode == 1 && _settings.AutoApplyFhdIntegerScaling)
+                if (!hasExplicitFhdInt && hasDualMode && targetDm == 1 && _settings.AutoApplyFhdIntegerScaling)
                 {
                     ScheduleAutoFhdIntegerApply(1500);
                 }
@@ -1693,6 +1715,7 @@ namespace KtcMonitorControl
                 };
 
                 MonitorStateSnapshot? snap = null;
+                HspOperationResult? hspSnap = null;
                 await _ddcGate.WaitAsync();
                 try
                 {
@@ -1701,6 +1724,10 @@ namespace KtcMonitorControl
                         if (!_ddcci.IsConnected) _ddcci.RefreshMonitors(CancellationToken.None, maxEnumAttempts: 2);
                         return _ddcci.ReadFeatureKeys(keys, _cachedState, CancellationToken.None);
                     });
+                    if (snap != null && snap.Connected && snap.DualMode == 1)
+                    {
+                        hspSnap = await Task.Run(() => _hsp.GetStatus());
+                    }
                 }
                 finally { _ddcGate.Release(); }
 
@@ -1715,19 +1742,27 @@ namespace KtcMonitorControl
                 var captured = new UserPreset
                 {
                     Name = snap.DualMode == 1 ? "Captured FHD 320Hz" : "Captured 4K 160Hz",
-                    DualMode = snap.DualMode,
-                    Brightness = snap.Brightness,
-                    Contrast = snap.Contrast,
-                    Overdrive = snap.Overdrive,
-                    Dac = snap.Dac,
-                    LocalDimming = snap.LocalDimming,
-                    AdaptiveSync = snap.AdaptiveSync,
-                    LowInputLag = snap.LowInputLag,
-                    Hdr = snap.Hdr,
-                    ProfMode = snap.ProfMode,
-                    ColorTemp = snap.ColorTemp,
-                    LowBlue = snap.LowBlue
+                    Settings = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["dualmode"] = snap.DualMode,
+                        ["brightness"] = snap.Brightness,
+                        ["contrast"] = snap.Contrast,
+                        ["overdrive"] = snap.Overdrive,
+                        ["dac"] = snap.Dac,
+                        ["localdimming"] = snap.LocalDimming,
+                        ["sync"] = snap.AdaptiveSync,
+                        ["lag"] = snap.LowInputLag,
+                        ["hdr"] = snap.Hdr,
+                        ["profmode"] = snap.ProfMode,
+                        ["colortemp"] = snap.ColorTemp == 0 ? 5u : snap.ColorTemp,
+                        ["lowblue"] = snap.LowBlue
+                    }
                 };
+                if (hspSnap?.Status == HspModeStatus.IntegerNearestActive)
+                    captured.Settings["fhdinteger"] = 1;
+                else if (hspSnap?.Status == HspModeStatus.BilinearStock)
+                    captured.Settings["fhdinteger"] = 0;
+
                 OpenPresetEditor(null, captured);
                 SetStatus("Captured current monitor settings into editor.");
             }
@@ -1740,52 +1775,188 @@ namespace KtcMonitorControl
 
         private void OpenPresetEditor(UserPreset? existing, UserPreset values)
         {
+            values.MigrateLegacyFields();
             _editingPresetId = existing?.Id;
             TxtPresetEditorTitle.Text = existing == null ? "New Preset" : $"Edit Preset: {existing.Name}";
             TxtPresetName.Text = values.Name;
-            TxtPresetBrightness.Text = values.Brightness?.ToString() ?? "";
-            TxtPresetContrast.Text = values.Contrast?.ToString() ?? "";
 
-            SelectComboByTag(CmbPresetDualMode, values.DualMode);
-            SelectComboByTag(CmbPresetDac, values.Dac);
-            SelectComboByTag(CmbPresetOverdrive, values.Overdrive);
-            SelectComboByTag(CmbPresetLocalDimming, values.LocalDimming);
-            SelectComboByTag(CmbPresetSync, values.AdaptiveSync);
-            SelectComboByTag(CmbPresetLag, values.LowInputLag);
-            SelectComboByTag(CmbPresetHdr, values.Hdr);
-            SelectComboByTag(CmbPresetProfMode, values.ProfMode);
-            SelectComboByTag(CmbPresetColorTemp, values.ColorTemp);
-            SelectComboByTag(CmbPresetLowBlue, values.LowBlue);
+            _editingPresetSettings.Clear();
+            foreach (var kv in values.Settings)
+            {
+                if (PresetSettingCatalog.Find(kv.Key) != null)
+                    _editingPresetSettings[kv.Key] = kv.Value;
+            }
 
+            RenderPresetEditorRows();
             BorderPresetEditor.Visibility = Visibility.Visible;
             MainScrollViewer.ScrollToBottom();
         }
 
-        private static void SelectComboByTag(ComboBox cmb, uint? val)
+        private void RenderPresetEditorRows()
         {
-            string target = val.HasValue ? val.Value.ToString() : "";
-            for (int i = 0; i < cmb.Items.Count; i++)
+            if (PanelPresetSettingRows == null || CmbAddPresetSetting == null) return;
+            PanelPresetSettingRows.Children.Clear();
+
+            var comboStyle = (Style)FindResource("DarkComboBox");
+            var textBoxStyle = (Style)FindResource("DarkTextBox");
+            var quickStyle = (Style)FindResource("QuickButton");
+            var bodyFont = (double)FindResource("FontBody");
+            var captionFont = (double)FindResource("FontCaption");
+
+            int rendered = 0;
+            foreach (var def in PresetSettingCatalog.All)
             {
-                if (cmb.Items[i] is ComboBoxItem item && (item.Tag?.ToString() ?? "") == target)
+                if (!_editingPresetSettings.TryGetValue(def.Key, out uint currentVal)) continue;
+                rendered++;
+                var d = def;
+
+                var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var labelStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                labelStack.Children.Add(new TextBlock
                 {
-                    cmb.SelectedIndex = i;
-                    return;
+                    Text = d.Name,
+                    FontSize = bodyFont,
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextMain"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                labelStack.Children.Add(new TextBlock
+                {
+                    Text = d.Category,
+                    FontSize = 11,
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextDim")
+                });
+                Grid.SetColumn(labelStack, 0);
+                row.Children.Add(labelStack);
+
+                if (d.IsNumeric)
+                {
+                    var numGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+                    numGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+                    numGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var tb = new TextBox
+                    {
+                        Style = textBoxStyle,
+                        Text = currentVal.ToString(),
+                        FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    tb.TextChanged += (s, e) =>
+                    {
+                        if (uint.TryParse(tb.Text.Trim(), out uint parsed))
+                            _editingPresetSettings[d.Key] = Math.Clamp(parsed, d.Min, d.Max);
+                    };
+                    Grid.SetColumn(tb, 0);
+                    numGrid.Children.Add(tb);
+
+                    var rangeHint = new TextBlock
+                    {
+                        Text = $"({d.Min}–{d.Max}{d.UnitSuffix})",
+                        FontSize = captionFont,
+                        Foreground = (System.Windows.Media.Brush)FindResource("TextDim"),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(8, 0, 0, 0)
+                    };
+                    Grid.SetColumn(rangeHint, 1);
+                    numGrid.Children.Add(rangeHint);
+
+                    Grid.SetColumn(numGrid, 1);
+                    row.Children.Add(numGrid);
                 }
+                else
+                {
+                    var cmb = new ComboBox
+                    {
+                        Style = comboStyle,
+                        Margin = new Thickness(0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    int selIdx = 0;
+                    for (int i = 0; i < d.Options.Length; i++)
+                    {
+                        var opt = d.Options[i];
+                        cmb.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt.Value });
+                        if (opt.Value == currentVal || (d.Key == "colortemp" && currentVal == 0 && opt.Value == 5))
+                            selIdx = i;
+                    }
+                    cmb.SelectedIndex = selIdx;
+                    cmb.SelectionChanged += (s, e) =>
+                    {
+                        if (cmb.SelectedItem is ComboBoxItem item && item.Tag is uint v)
+                            _editingPresetSettings[d.Key] = v;
+                    };
+                    Grid.SetColumn(cmb, 1);
+                    row.Children.Add(cmb);
+                }
+
+                var btnRemove = new Button
+                {
+                    Content = "×",
+                    Style = quickStyle,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = $"Remove {d.Name} from preset"
+                };
+                btnRemove.Click += (s, e) =>
+                {
+                    _editingPresetSettings.Remove(d.Key);
+                    RenderPresetEditorRows();
+                };
+                Grid.SetColumn(btnRemove, 2);
+                row.Children.Add(btnRemove);
+
+                PanelPresetSettingRows.Children.Add(row);
             }
-            cmb.SelectedIndex = 0;
+
+            if (rendered == 0)
+            {
+                PanelPresetSettingRows.Children.Add(new TextBlock
+                {
+                    Text = "No settings added yet — pick a setting below and click '+ Add Setting'.",
+                    FontSize = captionFont,
+                    Foreground = (System.Windows.Media.Brush)FindResource("TextDim"),
+                    Margin = new Thickness(0, 2, 0, 6)
+                });
+            }
+
+            // Populate "Add Setting" dropdown with all remaining settings not yet in this preset
+            CmbAddPresetSetting.Items.Clear();
+            foreach (var def in PresetSettingCatalog.All)
+            {
+                if (_editingPresetSettings.ContainsKey(def.Key)) continue;
+                CmbAddPresetSetting.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{def.Category} · {def.Name}",
+                    Tag = def.Key
+                });
+            }
+            if (CmbAddPresetSetting.Items.Count > 0)
+            {
+                CmbAddPresetSetting.SelectedIndex = 0;
+                CmbAddPresetSetting.IsEnabled = true;
+            }
+            else
+            {
+                CmbAddPresetSetting.Items.Add(new ComboBoxItem { Content = "(All settings added)", Tag = "" });
+                CmbAddPresetSetting.SelectedIndex = 0;
+                CmbAddPresetSetting.IsEnabled = false;
+            }
         }
 
-        private static uint? ReadComboTag(ComboBox cmb)
+        private void BtnAddPresetSetting_Click(object sender, RoutedEventArgs e)
         {
-            if (cmb.SelectedItem is ComboBoxItem item && uint.TryParse(item.Tag?.ToString(), out uint v))
-                return v;
-            return null;
-        }
+            if (CmbAddPresetSetting?.SelectedItem is not ComboBoxItem item) return;
+            string key = item.Tag?.ToString() ?? "";
+            var def = PresetSettingCatalog.Find(key);
+            if (def == null) return;
 
-        private static uint? ReadNullableUint(string text, uint min, uint max)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            return uint.TryParse(text.Trim(), out uint v) ? Math.Clamp(v, min, max) : null;
+            _editingPresetSettings[def.Key] = def.DefaultValue;
+            RenderPresetEditorRows();
         }
 
         private void BtnSavePresetEditor_Click(object sender, RoutedEventArgs e)
@@ -1804,18 +1975,8 @@ namespace KtcMonitorControl
             }
 
             target.Name = name;
-            target.DualMode = ReadComboTag(CmbPresetDualMode);
-            target.Brightness = ReadNullableUint(TxtPresetBrightness.Text, 0, 100);
-            target.Contrast = ReadNullableUint(TxtPresetContrast.Text, 0, 100);
-            target.Dac = ReadComboTag(CmbPresetDac);
-            target.Overdrive = ReadComboTag(CmbPresetOverdrive);
-            target.LocalDimming = ReadComboTag(CmbPresetLocalDimming);
-            target.AdaptiveSync = ReadComboTag(CmbPresetSync);
-            target.LowInputLag = ReadComboTag(CmbPresetLag);
-            target.Hdr = ReadComboTag(CmbPresetHdr);
-            target.ProfMode = ReadComboTag(CmbPresetProfMode);
-            target.ColorTemp = ReadComboTag(CmbPresetColorTemp);
-            target.LowBlue = ReadComboTag(CmbPresetLowBlue);
+            target.MigrateLegacyFields();
+            target.Settings = new Dictionary<string, uint>(_editingPresetSettings, StringComparer.OrdinalIgnoreCase);
 
             _settings.Save();
             BorderPresetEditor.Visibility = Visibility.Collapsed;
