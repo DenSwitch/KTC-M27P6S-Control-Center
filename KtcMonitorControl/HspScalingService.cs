@@ -589,9 +589,14 @@ namespace KtcMonitorControl
     public sealed class HspScalingService
     {
         // Whitelisted volatile RIU registers ONLY (never expose arbitrary writes)
-        private const uint REG_HSP_RATIO_BASE = 0x0014230E; // 4 bytes LE: 0x01080000 in 1920->3840
-        private const uint REG_VSP_RATIO_BASE = 0x00142312; // 4 bytes LE: 0x00000000 in 1080->1080
-        private const uint REG_HSP_FILTER = 0x00142316;     // 0x03 = Bilinear (stock), 0x00 = Bypass/Nearest
+        // MT9802 drives Dual-Mode 3840x1080 via 2 parallel split-screen scaler pipes:
+        //   SC0 (0x0014xxxx) = Left half  (x = 0..1919)
+        //   SC1 (0x0015xxxx) = Right half (x = 1920..3839)
+        private const uint REG_SC0_HSP_RATIO_BASE = 0x0014230E; // 4 bytes LE: 0x01080000 in 1920->3840
+        private const uint REG_SC0_VSP_RATIO_BASE = 0x00142312; // 4 bytes LE: 0x00000000 in 1080->1080
+        private const uint REG_SC0_HSP_FILTER = 0x00142316;     // Left half:  0x03 = Bilinear, 0x00 = Bypass/Nearest
+        private const uint REG_SC1_HSP_RATIO_BASE = 0x0015230E; // 4 bytes LE: 0x01080000 in 1920->3840
+        private const uint REG_SC1_HSP_FILTER = 0x00152316;     // Right half: 0x03 = Bilinear, 0x00 = Bypass/Nearest
 
         private const uint EXPECTED_HSP_2X_RATIO = 0x01080000;
         private const uint EXPECTED_VSP_BYPASS = 0x00000000;
@@ -689,13 +694,20 @@ namespace KtcMonitorControl
             return true;
         }
 
-        private static bool TryWriteAndVerifyFilter(IRawDdcTransport t, byte targetVal, out byte actualVal)
+        private static bool TryWriteAndVerifyFilter(IRawDdcTransport t, uint regAddr, byte targetVal, out byte actualVal)
         {
             actualVal = 0xFF;
+            if (regAddr != REG_SC0_HSP_FILTER && regAddr != REG_SC1_HSP_FILTER)
+                throw new ArgumentOutOfRangeException(nameof(regAddr));
             if (targetVal != VAL_INTEGER_NEAREST && targetVal != VAL_BILINEAR_STOCK)
                 throw new ArgumentOutOfRangeException(nameof(targetVal));
 
-            byte[] cmd = { 0xCC, 0xA7, 0x00, 0x14, 0x23, 0x16, targetVal };
+            byte[] cmd =
+            {
+                0xCC, 0xA7,
+                (byte)(regAddr >> 24), (byte)(regAddr >> 16), (byte)(regAddr >> 8), (byte)(regAddr & 0xFF),
+                targetVal
+            };
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 if (attempt > 0) Thread.Sleep(120);
@@ -705,7 +717,7 @@ namespace KtcMonitorControl
                     continue;
                 }
                 Thread.Sleep(80);
-                if (TryReadRiuByte(t, REG_HSP_FILTER, out actualVal) && actualVal == targetVal)
+                if (TryReadRiuByte(t, regAddr, out actualVal) && actualVal == targetVal)
                     return true;
             }
             return false;
@@ -747,23 +759,25 @@ namespace KtcMonitorControl
                     return new HspOperationResult(false, HspModeStatus.ProtocolMismatch, VendorName: transport.VendorName, Message: "MStar 0xCC handshake failed");
                 }
 
-                if (!TryReadRiuUInt32LE(transport, REG_HSP_RATIO_BASE, out uint hspRatio) ||
-                    !TryReadRiuUInt32LE(transport, REG_VSP_RATIO_BASE, out uint vspRatio) ||
-                    !TryReadRiuByte(transport, REG_HSP_FILTER, out byte filter))
+                if (!TryReadRiuUInt32LE(transport, REG_SC0_HSP_RATIO_BASE, out uint hsp0) ||
+                    !TryReadRiuUInt32LE(transport, REG_SC0_VSP_RATIO_BASE, out uint vsp0) ||
+                    !TryReadRiuUInt32LE(transport, REG_SC1_HSP_RATIO_BASE, out uint hsp1) ||
+                    !TryReadRiuByte(transport, REG_SC0_HSP_FILTER, out byte f0) ||
+                    !TryReadRiuByte(transport, REG_SC1_HSP_FILTER, out byte f1))
                 {
                     if (transport.LastErrorWasAdminRequired)
                         return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: transport.VendorName, Message: "Intel GPU raw DDC/CI requires running as Administrator.");
                     return new HspOperationResult(false, HspModeStatus.IoError, VendorName: transport.VendorName, Message: "RIU read failed after retries");
                 }
 
-                _log?.Invoke($"HspStatus ({transport.VendorName}): HSP=0x{hspRatio:X8}, VSP=0x{vspRatio:X8}, SC_BK23_16=0x{filter:X2}");
+                _log?.Invoke($"HspStatus ({transport.VendorName}): SC0(L) HSP=0x{hsp0:X8} VSP=0x{vsp0:X8} F=0x{f0:X2}; SC1(R) HSP=0x{hsp1:X8} F=0x{f1:X2}");
 
-                if (hspRatio != EXPECTED_HSP_2X_RATIO || vspRatio != EXPECTED_VSP_BYPASS)
-                    return new HspOperationResult(true, HspModeStatus.NotInDualModeFhd, filter, hspRatio, transport.VendorName, "Available only in FHD 320Hz Dual-Mode");
+                if (hsp0 != EXPECTED_HSP_2X_RATIO || vsp0 != EXPECTED_VSP_BYPASS || hsp1 != EXPECTED_HSP_2X_RATIO)
+                    return new HspOperationResult(true, HspModeStatus.NotInDualModeFhd, f0, hsp0, transport.VendorName, "Available only in FHD 320Hz Dual-Mode");
 
-                return filter == VAL_INTEGER_NEAREST
-                    ? new HspOperationResult(true, HspModeStatus.IntegerNearestActive, filter, hspRatio, transport.VendorName, "Native 2×2 Integer Scaling active (0x00)")
-                    : new HspOperationResult(true, HspModeStatus.BilinearStock, filter, hspRatio, transport.VendorName, $"Stock Bilinear active (0x{filter:X2})");
+                return (f0 == VAL_INTEGER_NEAREST && f1 == VAL_INTEGER_NEAREST)
+                    ? new HspOperationResult(true, HspModeStatus.IntegerNearestActive, f0, hsp0, transport.VendorName, "Native 2×2 Integer Scaling active (SC0+SC1=0x00)")
+                    : new HspOperationResult(true, HspModeStatus.BilinearStock, f0, hsp0, transport.VendorName, $"Stock/Mixed Bilinear active (SC0=0x{f0:X2}, SC1=0x{f1:X2})");
             }, new HspOperationResult(false, HspModeStatus.IoError, Message: "DDC bus busy (timeout)"));
         }
 
@@ -784,36 +798,42 @@ namespace KtcMonitorControl
 
                 if (enable)
                 {
-                    // Strict pre-check BEFORE enabling 0x00
-                    if (!TryReadRiuUInt32LE(transport, REG_HSP_RATIO_BASE, out uint hspRatio) ||
-                        !TryReadRiuUInt32LE(transport, REG_VSP_RATIO_BASE, out uint vspRatio))
+                    // Strict pre-check on BOTH SC0 (left) and SC1 (right) BEFORE enabling 0x00
+                    if (!TryReadRiuUInt32LE(transport, REG_SC0_HSP_RATIO_BASE, out uint hsp0) ||
+                        !TryReadRiuUInt32LE(transport, REG_SC0_VSP_RATIO_BASE, out uint vsp0) ||
+                        !TryReadRiuUInt32LE(transport, REG_SC1_HSP_RATIO_BASE, out uint hsp1))
                     {
                         if (transport.LastErrorWasAdminRequired)
                             return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: transport.VendorName, Message: "Intel GPU raw DDC/CI requires running as Administrator.");
-                        return new HspOperationResult(false, HspModeStatus.IoError, VendorName: transport.VendorName, Message: "Failed to verify HSP/VSP scaling ratio");
+                        return new HspOperationResult(false, HspModeStatus.IoError, VendorName: transport.VendorName, Message: "Failed to verify SC0/SC1 HSP/VSP scaling ratio");
                     }
 
-                    if (hspRatio != EXPECTED_HSP_2X_RATIO || vspRatio != EXPECTED_VSP_BYPASS)
-                        return new HspOperationResult(false, HspModeStatus.NotInDualModeFhd, HspRatioReg: hspRatio, VendorName: transport.VendorName,
+                    if (hsp0 != EXPECTED_HSP_2X_RATIO || vsp0 != EXPECTED_VSP_BYPASS || hsp1 != EXPECTED_HSP_2X_RATIO)
+                        return new HspOperationResult(false, HspModeStatus.NotInDualModeFhd, HspRatioReg: hsp0, VendorName: transport.VendorName,
                             Message: "Refused: switch monitor to 1920×1080 320Hz Dual-Mode first");
                 }
 
                 // NOTE: When disabling (enable == false), NEVER abort on a failed BEFORE read!
                 byte target = enable ? VAL_INTEGER_NEAREST : VAL_BILINEAR_STOCK;
-                bool ok = TryWriteAndVerifyFilter(transport, target, out byte actual);
-                if (!ok && transport.LastErrorWasAdminRequired)
+                bool ok0 = TryWriteAndVerifyFilter(transport, REG_SC0_HSP_FILTER, target, out byte a0);
+                if (!ok0 && transport.LastErrorWasAdminRequired)
                     return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: transport.VendorName, Message: "Intel GPU raw DDC/CI requires running as Administrator.");
 
-                _log?.Invoke($"HspSet({enable}) ({transport.VendorName}): target=0x{target:X2}, readback=0x{actual:X2}, ok={ok}");
+                bool ok1 = TryWriteAndVerifyFilter(transport, REG_SC1_HSP_FILTER, target, out byte a1);
+                if (!ok1 && transport.LastErrorWasAdminRequired)
+                    return new HspOperationResult(false, HspModeStatus.AdminRequired, VendorName: transport.VendorName, Message: "Intel GPU raw DDC/CI requires running as Administrator.");
+
+                bool ok = ok0 && ok1;
+                _log?.Invoke($"HspSet({enable}) ({transport.VendorName}): target=0x{target:X2}, SC0=0x{a0:X2}, SC1=0x{a1:X2}, ok={ok}");
 
                 return new HspOperationResult(
                     ok,
                     ok ? (enable ? HspModeStatus.IntegerNearestActive : HspModeStatus.BilinearStock) : HspModeStatus.IoError,
-                    actual,
+                    a0,
                     VendorName: transport.VendorName,
                     Message: ok
-                        ? (enable ? "Crisp 2×2 Integer Scaling enabled (0x00)" : "Restored Stock Bilinear (0x03)")
-                        : $"Write/verify failed (readback 0x{actual:X2})");
+                        ? (enable ? "Crisp 2×2 Integer Scaling enabled (SC0+SC1=0x00)" : "Restored Stock Bilinear (SC0+SC1=0x03)")
+                        : $"Write/verify failed (SC0=0x{a0:X2}, SC1=0x{a1:X2})");
             }, new HspOperationResult(false, HspModeStatus.IoError, Message: "DDC bus busy (timeout)"));
         }
     }

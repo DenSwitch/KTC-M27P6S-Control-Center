@@ -1680,7 +1680,7 @@
                                 </WrapPanel>
                                 <CheckBox x:Name="ChkAutoFhdInteger" Content="Auto-apply Crisp 2×2 Integer Scaling when switching to FHD 320Hz"
                                           Style="{StaticResource SettingCheckBox}" Margin="0,8,0,2" Click="ChkAutoFhdInteger_Click"/>
-                                <TextBlock x:Name="TxtFhdIntegerSub" Text="Disables horizontal bilinear blur in volatile scaler RAM (SC_BK23_16 = 0x00) for pixel-exact 2×2 scaling at 1920×1080 @ 320Hz. Resets automatically on mode switch or power cycle." Style="{StaticResource SubLabel}" />
+                                <TextBlock x:Name="TxtFhdIntegerSub" Text="Disables horizontal bilinear blur across both scaler pipes (SC0 0x00142316 + SC1 0x00152316 = 0x00) in volatile RAM for pixel-exact 2×2 scaling at 1920×1080 @ 320Hz. Resets automatically on mode switch or power cycle." Style="{StaticResource SubLabel}" />
                             </StackPanel>
                         </Border>
 

@@ -6,37 +6,31 @@ Practical host-side workarounds to eliminate the stock horizontal `HSP` bilinear
 
 ---
 
-## Before / After Subpixel Comparison (`1920 × 1080 @ 320 Hz`)
-
-Macro photos captured on a KTC M27P6S (`M270QAN07.SXO`) displaying the [`tools/test_1080p_integer.png`](../tools/test_1080p_integer.png) test pattern (helper: [`tools/show_1080p_test.ps1`](../tools/show_1080p_test.ps1)):
-
-| Before — Stock Bilinear (`SC_BK23_16 = 0x03`) | After — Crisp `2×2` Integer (`SC_BK23_16 = 0x00`) |
-|---|---|
-| ![Before: Stock Bilinear 0x03](images/fhd_integer_before_bilinear_0x03.jpg) | ![After: Crisp 2x2 Integer Scaling 0x00](images/fhd_integer_after_nearest_0x00.jpg) |
-| Vertical 1 px lines smear horizontally across 3–4 subpixel columns; checkerboard loses contrast. Horizontal lines are already sharp (T-Con 2-line doubling). | Pure `2×2` pixel blocks in both axes with crisp black gaps between vertical 1 px lines and sharp 2×2 checkerboard squares. |
-
----
-
 ## Comparison of All 3 Hardware-Verified Methods
 
 | Method | Refresh Rate | Desktop & Aspect | Added Latency | Monitor Writes | Notes |
 |---|---|---|---|---|---|
-| **1. Volatile `SC_BK23_16 = 0x00` (`ktc_hsp_integer.ps1`)** | **Full `320 Hz`** | Native `1920 × 1080` (`16:9`) | **0 ms** | **1 byte in volatile RAM** (zero flash) | Best overall; resets on mode switch / power cycle |
+| **1. Volatile `SC0+SC1` `SC_BK23_16 = 0x00` (`ktc_hsp_integer.ps1`)** | **Full `320 Hz`** | Native `1920 × 1080` (`16:9`) | **0 ms** | **2 bytes in volatile RAM** (zero flash) | Best overall; resets on mode switch / power cycle |
 | **2. `1920 × 1080` Desktop → `3840 × 1080` Active (GPU Scaling)** | `240 Hz` (DP 1.4 no DSC) / `320 Hz` (HDMI 2.1 or DSC EDID) | Native `1920 × 1080` (`16:9`) | `<0.2 ms` | **Zero** | Safe inline GPU scanout scaling; slightly softer than strict NN |
 | **3. `3840 × 1080` Wire Mode + `2×1` Nearest Neighbor** | `240 Hz` (DP 1.4 no DSC) / `320 Hz` (HDMI 2.1 or DSC EDID) | `3840 × 1080` (`32:9` framebuffer) | Capture lag (1–2 frames) | **Zero** | Macro-verified pixel-exact `2×2` blocks via Lossless Scaling (per-window) |
 
 ---
 
-## Method 1: Native `1920 × 1080 @ 320 Hz` Hardware `2×2` (`SC_BK23_16 = 0x00`)
+## Method 1: Native `1920 × 1080 @ 320 Hz` Hardware `2×2` (`SC0` + `SC1` `SC_BK23_16 = 0x00`)
 
-Uses raw DDC/CI (`0xCC 0xA8` read / `0xCC 0xA7` volatile write) to switch the `MT9802` horizontal scaler filter `HSP` from Bilinear (`0x03`) to Bypass / Nearest-Neighbor (`0x00`) while keeping `HSP_EN = 1` (`2.0×`, `SC_BK23_0E..11 = 0x01080000`).
+`MT9802` splits the `3840 × 1080` panel horizontally into **two parallel scaler pipes** — **`SC0` (`0x0014xxxx` = left half, `x = 0..1919`)** and **`SC1` (`0x0015xxxx` = right half, `x = 1920..3839`)**. Using raw DDC/CI (`0xCC 0xA8` read / `0xCC 0xA7` volatile write), write **`0x00`** to **BOTH** `0x00142316` (`SC0`) AND `0x00152316` (`SC1`) to switch both halves from Bilinear (`0x03`) to Bypass / Nearest-Neighbor (`0x00`) while keeping `HSP_EN = 1` (`2.0×`) active. *(Writing only `0x00142316` leaves the right half of the screen blurry!)*
 
 ### Verified Wire Protocol (`0x37` / 8-bit `0x6E` write, `0x6F` read, sub-addr `0x51`)
 Checksum = XOR of `0x6E ^ 0x51 ^ (0x80 | len) ^ payload...` (reply checksum uses `0x50 ^ rx[0] ^ rx[1] ^ ...`).
 
 - **Handshake (read-only):** Write `[0x82, 0xCC, 0xF1, chk]` → expect `[0x6E, 0x84, 0xEF, 0xCD, 0xAB, 0x89, 0xBA]`
-- **Read `SC_BK23_16`:** Write `[0x86, 0xCC, 0xA8, 0x00, 0x14, 0x23, 0x16, chk]` → expect `[0x6E, 0x81, <val>, chk]` (`0x03` = stock Bilinear, `0x00` = Integer Bypass)
-- **Write `SC_BK23_16`:** Write `[0x87, 0xCC, 0xA7, 0x00, 0x14, 0x23, 0x16, <val>, chk]` (always guard by confirming `0x0014230E..11 == 0x01080000` and `0x00142312..15 == 0x00000000`, retry reads with `80–120 ms` pacing, and verify readback).
+- **Read Left / Right `SC_BK23_16`:**
+  - Left (`SC0`): `[0x86, 0xCC, 0xA8, 0x00, 0x14, 0x23, 0x16, chk]` → `[0x6E, 0x81, <val>, chk]`
+  - Right (`SC1`): `[0x86, 0xCC, 0xA8, 0x00, 0x15, 0x23, 0x16, chk]` → `[0x6E, 0x81, <val>, chk]`
+- **Write Left / Right `SC_BK23_16`:**
+  - Left (`SC0`): `[0x87, 0xCC, 0xA7, 0x00, 0x14, 0x23, 0x16, <val>, chk]`
+  - Right (`SC1`): `[0x87, 0xCC, 0xA7, 0x00, 0x15, 0x23, 0x16, <val>, chk]`
+  - (`<val>` = `0x00` enable / `0x03` restore stock; guard by confirming `0x0014230E..11 == 0x01080000`, `0x0015230E..11 == 0x01080000`, and `0x00142312..15 == 0x00000000`, retry reads with `80–120 ms` pacing, and verify readback on both).
 
 ### GPU Backend Support (All 3 Verified Live on Windows)
 - **NVIDIA (`nvapi64.dll`):** `NvAPI_I2CWrite` / `NvAPI_I2CRead` (no Admin required; verified on DP).

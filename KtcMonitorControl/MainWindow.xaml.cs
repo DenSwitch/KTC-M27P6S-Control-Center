@@ -2985,7 +2985,7 @@ namespace KtcMonitorControl
             if (!_isInitialized || _isUpdatingUi || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int val)) return;
             bool enable = val == 1;
             PanelFhdIntegerControls.IsEnabled = false;
-            SetStatus(enable ? "Enabling Crisp 2×2 Integer Scaling (SC_BK23_16 = 0x00)..." : "Restoring Stock Bilinear (SC_BK23_16 = 0x03)...");
+            SetStatus(enable ? "Enabling Crisp 2×2 Integer Scaling (SC0+SC1 = 0x00)..." : "Restoring Stock Bilinear (SC0+SC1 = 0x03)...");
 
             HspOperationResult res;
             await _ddcGate.WaitAsync();

@@ -502,9 +502,14 @@ public class IgclTransport : IRawDdcTransport
 // ==================== MAIN CONTROLLER ====================
 public class KtcHspControl
 {
-    private const uint REG_HSP_RATIO = 0x0014230E;
-    private const uint REG_VSP_RATIO = 0x00142312;
-    private const uint REG_HSP_FILTER = 0x00142316;
+    // MT9802 drives Dual-Mode 3840x1080 via 2 parallel scaler pipes:
+    //   SC0 (0x0014xxxx) = Left half  (x = 0..1919)
+    //   SC1 (0x0015xxxx) = Right half (x = 1920..3839)
+    private const uint REG_SC0_HSP_RATIO  = 0x0014230E;
+    private const uint REG_SC0_VSP_RATIO  = 0x00142312;
+    private const uint REG_SC0_HSP_FILTER = 0x00142316;
+    private const uint REG_SC1_HSP_RATIO  = 0x0015230E;
+    private const uint REG_SC1_HSP_FILTER = 0x00152316;
 
     private static bool VerifyHandshake(IRawDdcTransport t)
     {
@@ -555,20 +560,22 @@ public class KtcHspControl
         return true;
     }
 
-    private static int SetAndVerify(IRawDdcTransport t, byte val)
+    private static int SetAndVerify(IRawDdcTransport t, uint addr, byte val)
     {
-        byte[] cmd = new byte[] { 0xCC, 0xA7, 0x00, 0x14, 0x23, 0x16, val };
+        byte[] cmd = new byte[] { 0xCC, 0xA7, (byte)(addr >> 24), (byte)(addr >> 16), (byte)(addr >> 8), (byte)(addr & 0xFF), val };
         int rb = -1;
         for (int a = 0; a < 3; a++)
         {
             if (a > 0) Thread.Sleep(120);
             t.DdcWriteRaw(cmd);
             Thread.Sleep(80);
-            rb = ReadRiuByte(t, REG_HSP_FILTER);
+            rb = ReadRiuByte(t, addr);
             if (rb == val) return rb;
         }
         return rb;
     }
+
+    private static string FmtByte(int v) { return v >= 0 ? "0x" + v.ToString("X2") : "ERR(" + v + ")"; }
 
     public static void Run(string mode)
     {
@@ -602,48 +609,58 @@ public class KtcHspControl
                 return;
             }
 
-            uint hspRatio = 0, vspRatio = 0;
-            bool okRatio = TryReadU32LE(active, REG_HSP_RATIO, out hspRatio) && TryReadU32LE(active, REG_VSP_RATIO, out vspRatio);
-            int before = ReadRiuByte(active, REG_HSP_FILTER);
-            Console.WriteLine("HSP_RATIO=0x" + hspRatio.ToString("X8") + " VSP_RATIO=0x" + vspRatio.ToString("X8") +
-                              " SC_BK23_16=" + (before >= 0 ? "0x" + before.ToString("X2") : "ERR(" + before + ")"));
+            uint hsp0 = 0, vsp0 = 0, hsp1 = 0;
+            bool okRatio = TryReadU32LE(active, REG_SC0_HSP_RATIO, out hsp0)
+                        && TryReadU32LE(active, REG_SC0_VSP_RATIO, out vsp0)
+                        && TryReadU32LE(active, REG_SC1_HSP_RATIO, out hsp1);
+            int f0 = ReadRiuByte(active, REG_SC0_HSP_FILTER);
+            int f1 = ReadRiuByte(active, REG_SC1_HSP_FILTER);
+            Console.WriteLine("SC0(L): HSP=0x" + hsp0.ToString("X8") + " VSP=0x" + vsp0.ToString("X8") + " Filter=" + FmtByte(f0));
+            Console.WriteLine("SC1(R): HSP=0x" + hsp1.ToString("X8") + " Filter=" + FmtByte(f1));
+
+            bool isDualModeFhd = okRatio && hsp0 == 0x01080000 && vsp0 == 0x00000000 && hsp1 == 0x01080000;
 
             if (mode == "status")
             {
                 if (!okRatio) Console.WriteLine("State: RATIO_READ_ERR");
-                else if (hspRatio != 0x01080000 || vspRatio != 0x00000000) Console.WriteLine("State: Not in 1920x1080 Dual-Mode (e.g. 4K 160 Hz)");
-                else if (before == 0x00) Console.WriteLine("State: Native 2x2 Integer Scaling ACTIVE (0x00)");
-                else Console.WriteLine("State: Stock Bilinear (0x" + before.ToString("X2") + ")");
+                else if (!isDualModeFhd) Console.WriteLine("State: Not in 1920x1080 Dual-Mode (e.g. 4K 160 Hz)");
+                else if (f0 == 0x00 && f1 == 0x00) Console.WriteLine("State: Native 2x2 Integer Scaling ACTIVE (SC0=0x00, SC1=0x00)");
+                else if (f0 == 0x03 && f1 == 0x03) Console.WriteLine("State: Stock Bilinear (SC0=0x03, SC1=0x03)");
+                else Console.WriteLine("State: Mixed (SC0=" + FmtByte(f0) + ", SC1=" + FmtByte(f1) + ")");
                 return;
             }
 
             if (mode == "on" || mode == "test")
             {
-                if (!okRatio || hspRatio != 0x01080000 || vspRatio != 0x00000000)
+                if (!isDualModeFhd)
                 {
-                    Console.WriteLine("Refused: switch monitor to 1920x1080 Dual-Mode first (expected HSP=0x01080000, VSP=0x00000000).");
+                    Console.WriteLine("Refused: switch monitor to 1920x1080 Dual-Mode first (expected SC0/SC1 HSP=0x01080000, VSP=0x00000000).");
                     return;
                 }
             }
 
             if (mode == "on")
             {
-                int after = SetAndVerify(active, 0x00);
-                Console.WriteLine("Set 0x00 (Bypass/Nearest). Readback = " + (after >= 0 ? "0x" + after.ToString("X2") : "ERR(" + after + ")"));
+                int a0 = SetAndVerify(active, REG_SC0_HSP_FILTER, 0x00);
+                int a1 = SetAndVerify(active, REG_SC1_HSP_FILTER, 0x00);
+                Console.WriteLine("Set 0x00 (Bypass/Nearest) on BOTH halves. Readback: SC0(L)=" + FmtByte(a0) + " SC1(R)=" + FmtByte(a1));
             }
             else if (mode == "off")
             {
-                int after = SetAndVerify(active, 0x03);
-                Console.WriteLine("Restored 0x03 (Bilinear). Readback = " + (after >= 0 ? "0x" + after.ToString("X2") : "ERR(" + after + ")"));
+                int a0 = SetAndVerify(active, REG_SC0_HSP_FILTER, 0x03);
+                int a1 = SetAndVerify(active, REG_SC1_HSP_FILTER, 0x03);
+                Console.WriteLine("Restored 0x03 (Bilinear) on BOTH halves. Readback: SC0(L)=" + FmtByte(a0) + " SC1(R)=" + FmtByte(a1));
             }
             else if (mode == "test")
             {
-                Console.WriteLine("Writing 0x00 for 7 seconds...");
-                int during = SetAndVerify(active, 0x00);
-                Console.WriteLine("Readback DURING = " + (during >= 0 ? "0x" + during.ToString("X2") : "ERR(" + during + ")"));
+                Console.WriteLine("Writing 0x00 to BOTH SC0(L) & SC1(R) for 7 seconds...");
+                int d0 = SetAndVerify(active, REG_SC0_HSP_FILTER, 0x00);
+                int d1 = SetAndVerify(active, REG_SC1_HSP_FILTER, 0x00);
+                Console.WriteLine("Readback DURING: SC0(L)=" + FmtByte(d0) + " SC1(R)=" + FmtByte(d1));
                 Thread.Sleep(7000);
-                int restored = SetAndVerify(active, 0x03);
-                Console.WriteLine("Restored 0x03. Readback AFTER = " + (restored >= 0 ? "0x" + restored.ToString("X2") : "ERR(" + restored + ")"));
+                int r0 = SetAndVerify(active, REG_SC0_HSP_FILTER, 0x03);
+                int r1 = SetAndVerify(active, REG_SC1_HSP_FILTER, 0x03);
+                Console.WriteLine("Restored 0x03. Readback AFTER: SC0(L)=" + FmtByte(r0) + " SC1(R)=" + FmtByte(r1));
             }
         }
     }

@@ -150,9 +150,11 @@ Both `KtcMonitorControl.exe` (GUI) and `ktc.exe` (CLI) talk to DDC/CI directly v
 Accessed strictly over raw DDC/CI (`0xCC 0xF1` handshake → `0xCC 0xA8` read / `0xCC 0xA7` write) with EDID lock **`SKG27AE`**:
 | Register | RIU Address | Access | Valid Values | Purpose |
 |---|---|---|---|---|
-| **HSP Ratio (LE32)** | `0x0014230E..0x00142311` | **RO** | `0x01080000` in FHD 320Hz | Pre-check confirming `HSP_EN = 1`, exact `2.0×` horizontal scaling |
-| **VSP Ratio (LE32)** | `0x00142312..0x00142315` | **RO** | `0x00000000` in FHD 320Hz | Pre-check confirming `VSP_EN = 0`, 1:1 vertical bypass |
-| **HSP Filter Mode** | `0x00142316` (`SC_BK23_16`) | **R/W** | **`0x00`** (Bypass/Nearest) or **`0x03`** (Stock Bilinear) | Volatile RAM only — zero flash/EEPROM writes; resets on mode switch or power cycle |
+| **SC0 HSP Ratio (Left, LE32)** | `0x0014230E..0x00142311` | **RO** | `0x01080000` in FHD 320Hz | Pre-check confirming left pipe `HSP_EN = 1`, exact `2.0×` horizontal scaling |
+| **SC0 VSP Ratio (LE32)** | `0x00142312..0x00142315` | **RO** | `0x00000000` in FHD 320Hz | Pre-check confirming `VSP_EN = 0`, 1:1 vertical bypass |
+| **SC1 HSP Ratio (Right, LE32)** | `0x0015230E..0x00152311` | **RO** | `0x01080000` in FHD 320Hz | Pre-check confirming right pipe `HSP_EN = 1`, exact `2.0×` horizontal scaling |
+| **SC0 HSP Filter (Left)** | `0x00142316` (`SC0_BK23_16`) | **R/W** | **`0x00`** (Nearest) or **`0x03`** (Bilinear) | Left half (`x=0..1919`) volatile RAM only — zero flash/EEPROM writes |
+| **SC1 HSP Filter (Right)** | `0x00152316` (`SC1_BK23_16`) | **R/W** | **`0x00`** (Nearest) or **`0x03`** (Bilinear) | Right half (`x=1920..3839`) volatile RAM only — both SC0 & SC1 must be set together |
 
 ### 3.7 Permanent Hard-Block List (NEVER Implement or Transmit)
 - **`VCP 0xDD` SET**: USB OTA firmware flash trigger.
