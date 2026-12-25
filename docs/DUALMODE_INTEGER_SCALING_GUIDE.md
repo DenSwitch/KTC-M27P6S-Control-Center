@@ -6,6 +6,16 @@ Practical host-side workarounds to eliminate the stock horizontal `HSP` bilinear
 
 ---
 
+## Subpixel Macro Comparison: Native 4K Reference vs FHD `320 Hz` (`SC0 + SC1 = 0x00`)
+
+Captured on KTC M27P6S (`M270QAN07.SXO`) displaying [`tools/test_1080p_integer.png`](../tools/test_1080p_integer.png) (`Middle 2` region):
+
+| Native 4K Reference (`2×2` blocks) | FHD 320Hz `2×2` Integer Scaling (`SC0 + SC1 = 0x00`) |
+|---|---|
+| ![Native 4K Reference 2x2](images/fhd_integer_4k_ref_middle2.jpg) | ![FHD 320Hz 2x2 Integer Scaling](images/fhd_integer_1080p_scaling_middle2.jpg) |
+
+---
+
 ## Comparison of All 3 Hardware-Verified Methods
 
 | Method | Refresh Rate | Desktop & Aspect | Added Latency | Monitor Writes | Notes |

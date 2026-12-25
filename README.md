@@ -23,11 +23,11 @@ Built as a fast replacement for the official Electron-based KTC app, mirroring t
 </details>
 
 <details>
-<summary>Native FHD 320Hz 2×2 Integer Scaling — Before / After Subpixel Macro</summary>
+<summary>Native FHD 320Hz 2×2 Integer Scaling — 4K Reference vs FHD 320Hz Subpixel Macro</summary>
 
-| Before — Stock Bilinear (`SC_BK23_16 = 0x03`) | After — Crisp `2×2` Integer (`SC_BK23_16 = 0x00`) |
+| Native 4K Reference (`2×2` blocks, Middle) | FHD 320Hz `2×2` Integer Scaling (`SC0 + SC1 = 0x00`, Middle) |
 |---|---|
-| ![Before: Stock Bilinear 0x03](docs/images/fhd_integer_before_bilinear_0x03.jpg) | ![After: Crisp 2x2 Integer Scaling 0x00](docs/images/fhd_integer_after_nearest_0x00.jpg) |
+| ![Native 4K Reference 2x2](docs/images/fhd_integer_4k_ref_middle2.jpg) | ![FHD 320Hz 2x2 Integer Scaling](docs/images/fhd_integer_1080p_scaling_middle2.jpg) |
 
 Test pattern: [`tools/test_1080p_integer.png`](tools/test_1080p_integer.png) · Full guide: [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md)
 
@@ -74,7 +74,7 @@ Contains only what you need to run the app (no research docs or build clutter):
 | **`docs/`** | **Technical documentation & guides** |
 | ├─ [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md) | FHD 320Hz `2×2` integer scaling guide, before/after macro photos, `3840×1080` timings, IPS retention note |
 | ├─ [`docs/FIRMWARE_RE_EUR_1.0.2.md`](docs/FIRMWARE_RE_EUR_1.0.2.md) | Complete `MERGE.bin` (`FW:EUR-1.0.2`) reverse-engineering reference (106 VCPs, `zycolor`, `0x7B`, `0xCC`, EDIDs, GPIO/SAR) |
-| ├─ `docs/images/` | UI screenshots (`preview_*.png`) & before/after subpixel macro photos (`fhd_integer_*.jpg`, EXIF stripped) |
+| ├─ `docs/images/` | UI screenshots (`preview_*.png`) & subpixel macro photos (`fhd_integer_4k_ref_middle2.jpg`, `fhd_integer_1080p_scaling_middle2.jpg`, EXIF stripped) |
 | ├─ [`docs/history/`](docs/history/) | Cumulative archive of earlier research snapshots & superseded specs (with errata banners) |
 | [`AGENT_DOCUMENTATION.md`](AGENT_DOCUMENTATION.md) | Maintainer & AI agent knowledge base, architecture, solved hardware bugs, and history table |
 | `LICENSE` / `.gitignore` | MIT License & Git exclusions |

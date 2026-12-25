@@ -50,7 +50,7 @@ KTC-M27P6S-Control-Center/
 ├── docs/                             # Technical docs & cumulative history
 │   ├── DUALMODE_INTEGER_SCALING_GUIDE.md
 │   ├── FIRMWARE_RE_EUR_1.0.2.md
-│   ├── images/                       # UI screenshots (preview_*.png) & stripped macro photos (0x03 vs 0x00)
+│   ├── images/                       # UI screenshots (preview_*.png) & stripped macro photos (4K ref vs FHD 320Hz SC0+SC1)
 │   └── history/                      # Preserved earlier research snapshots & screenshots_v1.1/
 ├── tools/                            # Visual test helper (show_1080p_test.ps1, test_1080p_integer.png)
 ├── ktc_hsp_integer.ps1               # Standalone PowerShell reference script for FHD 320Hz integer scaling
