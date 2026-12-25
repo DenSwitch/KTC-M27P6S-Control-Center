@@ -3676,6 +3676,176 @@ namespace KtcMonitorControl
             await LoadForActiveTabAsync(forceReload: true, forceReEnumerate: true);
         }
 
+        private async Task<FactoryCalibrationTelemetry> RunElevatedKtcCalibrationInfoAsync()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string cliPath = Path.Combine(baseDir, "ktc.exe");
+            if (!File.Exists(cliPath)) cliPath = Path.Combine(baseDir, "KtcQuickControl.exe");
+            if (!File.Exists(cliPath))
+            {
+                return new FactoryCalibrationTelemetry(false, AdminRequired: true, VendorName: "Intel IGCL",
+                    Message: "ktc.exe not found — please run KtcMonitorControl.exe as Administrator for Intel GPU.");
+            }
+
+            string tempJson = Path.Combine(Path.GetTempPath(), $"ktc_cal_{Guid.NewGuid():N}.json");
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = cliPath,
+                    Arguments = $"--calibration-info --json --out \"{tempJson}\"",
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                };
+                using var proc = System.Diagnostics.Process.Start(psi);
+                if (proc == null)
+                {
+                    return new FactoryCalibrationTelemetry(false, AdminRequired: true, VendorName: "Intel IGCL",
+                        Message: "Could not start elevated helper.");
+                }
+
+                await proc.WaitForExitAsync();
+                if (!File.Exists(tempJson))
+                {
+                    return new FactoryCalibrationTelemetry(false, VendorName: "Intel IGCL",
+                        Message: $"Elevated helper failed (exit code {proc.ExitCode})");
+                }
+
+                string json = await File.ReadAllTextAsync(tempJson);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                static byte[]? ReadByteArray(System.Text.Json.JsonElement el, string prop)
+                {
+                    if (!el.TryGetProperty(prop, out var v) || v.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+                    var list = new List<byte>();
+                    foreach (var item in v.EnumerateArray())
+                        if (item.TryGetInt32(out int n) && n >= 0 && n <= 255) list.Add((byte)n);
+                    return list.Count > 0 ? list.ToArray() : null;
+                }
+
+                static byte[]? ParseHex(System.Text.Json.JsonElement el, string prop)
+                {
+                    if (!el.TryGetProperty(prop, out var v) || v.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+                    string? s = v.GetString();
+                    if (string.IsNullOrWhiteSpace(s) || s == "—") return null;
+                    var parts = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    var list = new List<byte>(parts.Length);
+                    foreach (var p in parts)
+                    {
+                        if (byte.TryParse(p, System.Globalization.NumberStyles.HexNumber, null, out byte b)) list.Add(b);
+                    }
+                    return list.Count > 0 ? list.ToArray() : null;
+                }
+
+                static string? ReadStr(System.Text.Json.JsonElement el, string prop) =>
+                    el.TryGetProperty(prop, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+
+                bool ok = root.TryGetProperty("success", out var okEl) && okEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                bool adminReq = root.TryGetProperty("adminRequired", out var admEl) && admEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                return new FactoryCalibrationTelemetry(
+                    ok,
+                    AdminRequired: adminReq,
+                    VendorName: ReadStr(root, "vendor") ?? "Intel IGCL",
+                    Protocol: ReadStr(root, "protocol"),
+                    Version: ReadStr(root, "version"),
+                    FactoryWbRgbGain: ReadByteArray(root, "factoryWbRgbGain"),
+                    ActiveLutSlot: ParseHex(root, "activeLutSlotHex"),
+                    CalibrationHeader: ParseHex(root, "calibrationHeaderHex"),
+                    Capabilities: ParseHex(root, "capabilitiesHex"),
+                    GamutMeta: ParseHex(root, "gamutMetaHex"),
+                    PresetLutMeta: ParseHex(root, "presetLutMetaHex"),
+                    HdrLdState: ParseHex(root, "hdrLdStateHex"),
+                    SixAxisLuma: ReadByteArray(root, "sixAxisLuminance"),
+                    Message: ReadStr(root, "message"));
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return new FactoryCalibrationTelemetry(false, AdminRequired: true, VendorName: "Intel IGCL",
+                    Message: "Administrator elevation cancelled.");
+            }
+            catch (Exception ex)
+            {
+                Log($"RunElevatedKtcCalibrationInfoAsync EXCEPTION: {ex.Message}");
+                return new FactoryCalibrationTelemetry(false, VendorName: "Intel IGCL", Message: ex.Message);
+            }
+            finally
+            {
+                try { if (File.Exists(tempJson)) File.Delete(tempJson); } catch { }
+            }
+        }
+
+        private async void BtnInspectCalibration_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized) return;
+            BtnInspectCalibration.IsEnabled = false;
+            SetStatus("Reading factory calibration & LUT telemetry (zycolor VCP 0x81, read-only)...");
+            try
+            {
+                FactoryCalibrationTelemetry cal;
+                await _ddcGate.WaitAsync();
+                try
+                {
+                    cal = await Task.Run(() => _hsp.ReadFactoryCalibrationTelemetry());
+                    if (cal.AdminRequired)
+                    {
+                        cal = await RunElevatedKtcCalibrationInfoAsync();
+                    }
+                }
+                finally
+                {
+                    _ddcGate.Release();
+                }
+
+                PanelCalibrationTelemetry.Visibility = Visibility.Visible;
+                if (!cal.Success)
+                {
+                    TxtCalProtocol.Text = cal.AdminRequired
+                        ? "Run as Administrator (Intel GPU raw I2C)"
+                        : $"Unavailable ({cal.Message})";
+                    TxtCalWbGain.Text = "—";
+                    TxtCalSixAxisLuma.Text = "—";
+                    TxtCalLutSlot.Text = "—";
+                    TxtCalHeader.Text = "—";
+                    TxtCalCapabilities.Text = "—";
+                    TxtCalGamutMeta.Text = "—";
+                    TxtCalPresetMeta.Text = "—";
+                    TxtCalHdrLdState.Text = "—";
+                    SetStatus(cal.Message ?? "Factory calibration telemetry unavailable");
+                    return;
+                }
+
+                TxtCalProtocol.Text = $"{cal.Protocol} {cal.Version} ({cal.VendorName})";
+
+                TxtCalWbGain.Text = cal.FactoryWbRgbGain is { Length: >= 3 } wb
+                    ? $"R {wb[0]} · G {wb[1]} · B {wb[2]}  [{HspScalingService.FormatHex(wb)}]"
+                    : HspScalingService.FormatHex(cal.FactoryWbRgbGain);
+
+                TxtCalSixAxisLuma.Text = cal.SixAxisLuma is { Length: >= 6 } luma
+                    ? $"R {luma[0]} · Y {luma[1]} · G {luma[2]} · C {luma[3]} · B {luma[4]} · M {luma[5]}"
+                    : HspScalingService.FormatHex(cal.SixAxisLuma);
+
+                TxtCalLutSlot.Text = HspScalingService.FormatHex(cal.ActiveLutSlot);
+                TxtCalHeader.Text = HspScalingService.FormatHex(cal.CalibrationHeader);
+                TxtCalCapabilities.Text = HspScalingService.FormatHex(cal.Capabilities);
+                TxtCalGamutMeta.Text = HspScalingService.FormatHex(cal.GamutMeta);
+                TxtCalPresetMeta.Text = HspScalingService.FormatHex(cal.PresetLutMeta);
+                TxtCalHdrLdState.Text = HspScalingService.FormatHex(cal.HdrLdState);
+
+                SetStatus($"Factory calibration telemetry loaded ({cal.Protocol} {cal.Version} via {cal.VendorName}).");
+            }
+            catch (Exception ex)
+            {
+                Log($"BtnInspectCalibration_Click EXCEPTION: {ex.Message}");
+                SetStatus($"Calibration telemetry error: {ex.Message}");
+            }
+            finally
+            {
+                BtnInspectCalibration.IsEnabled = true;
+            }
+        }
+
         private void SetStatus(string msg)
         {
             TxtStatus.Text = $"{DateTime.Now:HH:mm:ss} — {msg}";

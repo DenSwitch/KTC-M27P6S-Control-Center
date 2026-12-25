@@ -277,6 +277,76 @@ namespace KtcCli
                 }
             }
 
+            // Standalone read-only Factory Calibration & LUT telemetry (zycolor V5.0.1, VCP 0x81)
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i].Equals("--calibration-info", StringComparison.OrdinalIgnoreCase) ||
+                    args[i].Equals("--calibration", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool wantJson = args.Any(a => a.Equals("--json", StringComparison.OrdinalIgnoreCase) || a.Equals("-j", StringComparison.OrdinalIgnoreCase));
+                    string? outFile = null;
+                    for (int k = 0; k < args.Length - 1; k++)
+                    {
+                        if (args[k].Equals("--out", StringComparison.OrdinalIgnoreCase))
+                        {
+                            outFile = args[k + 1];
+                            break;
+                        }
+                    }
+
+                    var hsp = new KtcMonitorControl.HspScalingService();
+                    var cal = hsp.ReadFactoryCalibrationTelemetry();
+                    if (wantJson)
+                    {
+                        var payload = new Dictionary<string, object?>
+                        {
+                            ["success"] = cal.Success,
+                            ["adminRequired"] = cal.AdminRequired,
+                            ["vendor"] = cal.VendorName,
+                            ["protocol"] = cal.Protocol,
+                            ["version"] = cal.Version,
+                            ["factoryWbRgbGain"] = cal.FactoryWbRgbGain?.Select(b => (int)b).ToArray(),
+                            ["activeLutSlotHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.ActiveLutSlot),
+                            ["calibrationHeaderHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.CalibrationHeader),
+                            ["capabilitiesHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.Capabilities),
+                            ["gamutMetaHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.GamutMeta),
+                            ["presetLutMetaHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.PresetLutMeta),
+                            ["hdrLdStateHex"] = KtcMonitorControl.HspScalingService.FormatHex(cal.HdrLdState),
+                            ["sixAxisLuminance"] = cal.SixAxisLuma?.Select(b => (int)b).ToArray(),
+                            ["message"] = cal.Message
+                        };
+                        string jsonOut = JsonSerializer.Serialize(payload);
+                        if (!string.IsNullOrWhiteSpace(outFile))
+                            File.WriteAllText(outFile, jsonOut);
+                        else
+                            Console.WriteLine(jsonOut);
+                    }
+                    else if (!cal.Success)
+                    {
+                        Console.WriteLine($"Factory Calibration Telemetry (VCP 0x81): FAILED — {cal.Message}");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"\n[Factory Calibration & LUT Telemetry — {cal.Protocol} {cal.Version} ({cal.VendorName})]");
+                        if (cal.FactoryWbRgbGain is { Length: >= 3 } wb)
+                            Console.WriteLine($"  Factory WB RGB Gain (0x0D): R={wb[0]} G={wb[1]} B={wb[2]}  [{KtcMonitorControl.HspScalingService.FormatHex(wb)}]");
+                        Console.WriteLine($"  Active LUT Slot     (0x51): {KtcMonitorControl.HspScalingService.FormatHex(cal.ActiveLutSlot)}");
+                        Console.WriteLine($"  Calibration Header  (0x55): {KtcMonitorControl.HspScalingService.FormatHex(cal.CalibrationHeader)}");
+                        Console.WriteLine($"  Capabilities        (0x43): {KtcMonitorControl.HspScalingService.FormatHex(cal.Capabilities)}");
+                        Console.WriteLine($"  Gamut Metadata      (0x57): {KtcMonitorControl.HspScalingService.FormatHex(cal.GamutMeta)}");
+                        Console.WriteLine($"  Preset LUT Metadata (0x58): {KtcMonitorControl.HspScalingService.FormatHex(cal.PresetLutMeta)}");
+                        Console.WriteLine($"  HDR/LD Cal State    (0x62): {KtcMonitorControl.HspScalingService.FormatHex(cal.HdrLdState)}");
+                        if (cal.SixAxisLuma is { Length: >= 6 } luma)
+                            Console.WriteLine($"  6-Axis Luminance    (0x05): R={luma[0]} Y={luma[1]} G={luma[2]} C={luma[3]} B={luma[4]} M={luma[5]}");
+                        else
+                            Console.WriteLine($"  6-Axis Luminance    (0x05): {KtcMonitorControl.HspScalingService.FormatHex(cal.SixAxisLuma)}");
+                        Console.WriteLine();
+                    }
+                    Environment.ExitCode = cal.Success ? 0 : 1;
+                    return;
+                }
+            }
+
             // Standalone raw-I2C FHD 320Hz 2x2 Integer Scaling command (uses its own shared mutex lock)
             for (int i = 0; i < args.Length; i++)
             {
@@ -1454,6 +1524,7 @@ namespace KtcCli
             Console.WriteLine("  --mute <on|off|toggle>       Set audio mute");
             Console.WriteLine("  -s, --status                 Print all current monitor settings");
             Console.WriteLine("  -j, --json                   Output status as JSON (for automation / GUI integration)");
+            Console.WriteLine("  --calibration-info [--json]  Read-only factory WB gain & LUT telemetry (zycolor VCP 0x81, raw GPU I2C)");
             Console.WriteLine("  --list, --list-monitors      List all connected displays and compatibility status");
             Console.WriteLine("  -m, --monitor <idx|name>     Target a specific KTC monitor (1-based index, DISPLAYn, or name)");
             Console.WriteLine("  -g, --gui                    Launch Graphical User Interface");

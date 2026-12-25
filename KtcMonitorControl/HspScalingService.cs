@@ -25,6 +25,22 @@ namespace KtcMonitorControl
         string? VendorName = null,
         string? Message = null);
 
+    public sealed record FactoryCalibrationTelemetry(
+        bool Success,
+        bool AdminRequired = false,
+        string? VendorName = null,
+        string? Protocol = null,
+        string? Version = null,
+        byte[]? FactoryWbRgbGain = null,
+        byte[]? ActiveLutSlot = null,
+        byte[]? CalibrationHeader = null,
+        byte[]? Capabilities = null,
+        byte[]? GamutMeta = null,
+        byte[]? PresetLutMeta = null,
+        byte[]? HdrLdState = null,
+        byte[]? SixAxisLuma = null,
+        string? Message = null);
+
     public interface IRawDdcTransport : IDisposable
     {
         string VendorName { get; }
@@ -836,5 +852,113 @@ namespace KtcMonitorControl
                         : $"Write/verify failed (SC0=0x{a0:X2}, SC1=0x{a1:X2})");
             }, new HspOperationResult(false, HspModeStatus.IoError, Message: "DDC bus busy (timeout)"));
         }
+
+        // ==================== READ-ONLY ZYCOLOR VCP 0x81 TELEMETRY ====================
+        // Strictly read-only (0x81 ONLY; NEVER transmit 0x82 which overwrites factory calibration/LUTs!)
+        private static bool TryQueryZycolor81(IRawDdcTransport t, byte subcmd, byte? arg, int minLen, out byte[] payload)
+        {
+            payload = Array.Empty<byte>();
+            byte[] cmd = arg.HasValue
+                ? new byte[] { 0x01, 0x81, subcmd, arg.Value }
+                : new byte[] { 0x01, 0x81, subcmd };
+            byte[] rx = new byte[24];
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (attempt > 0) Thread.Sleep(130);
+                if (t.DdcWriteRaw(cmd) != 0)
+                {
+                    if (t.LastErrorWasAdminRequired) return false;
+                    continue;
+                }
+                Thread.Sleep(120); // 90-120 ms per verified zycolor 0x81 spec
+                if (!t.DdcReadRaw(rx)) continue;
+                Thread.Sleep(40); // prevent late/shifted replies between back-to-back queries
+
+                // Non-MCCS framing: [0x6E, 0x6F, <len>, <payload[0..len-1]>, <chk>]
+                if (rx[0] != 0x6E || rx[1] != 0x6F) continue;
+                int len = rx[2];
+                if (len < minLen || len > rx.Length - 4) continue;
+
+                payload = new byte[len];
+                Buffer.BlockCopy(rx, 3, payload, 0, len);
+                return true;
+            }
+            return false;
+        }
+
+        private static string DecodeAsciiTrimmed(byte[] bytes)
+        {
+            int end = Array.IndexOf(bytes, (byte)0);
+            if (end < 0) end = bytes.Length;
+            return System.Text.Encoding.ASCII.GetString(bytes, 0, end).Trim();
+        }
+
+        public FactoryCalibrationTelemetry ReadFactoryCalibrationTelemetry()
+        {
+            return ExecuteWithBusLock(() =>
+            {
+                using var transport = CreateBoundTransport();
+                if (transport == null)
+                    return new FactoryCalibrationTelemetry(false, Message: "SKG27AE not found on NVIDIA NVAPI, AMD ADL2, or Intel IGCL");
+
+                if (!TryQueryZycolor81(transport, 0x01, null, minLen: 7, out byte[] sigBytes))
+                {
+                    if (transport.LastErrorWasAdminRequired)
+                        return new FactoryCalibrationTelemetry(false, AdminRequired: true, VendorName: transport.VendorName,
+                            Message: "Intel GPU raw DDC/CI requires running as Administrator.");
+                    return new FactoryCalibrationTelemetry(false, VendorName: transport.VendorName,
+                        Message: "zycolor VCP 0x81 protocol did not respond");
+                }
+
+                string proto = DecodeAsciiTrimmed(sigBytes);
+                string version = TryQueryZycolor81(transport, 0x69, null, minLen: 4, out byte[] verBytes)
+                    ? DecodeAsciiTrimmed(verBytes)
+                    : "";
+
+                byte[]? wbRgb = TryQueryZycolor81(transport, 0x0D, null, minLen: 3, out byte[] wb) ? wb : null;
+                byte[]? lutSlot = TryQueryZycolor81(transport, 0x51, null, minLen: 3, out byte[] lut) ? lut : null;
+                byte[]? calHeader = TryQueryZycolor81(transport, 0x55, null, minLen: 4, out byte[] hdr) ? hdr : null;
+                byte[]? caps = TryQueryZycolor81(transport, 0x43, null, minLen: 4, out byte[] cap) ? cap : null;
+                byte[]? gamut = TryQueryZycolor81(transport, 0x57, null, minLen: 4, out byte[] gam) ? gam : null;
+                byte[]? presetMeta = TryQueryZycolor81(transport, 0x58, null, minLen: 4, out byte[] pre) ? pre : null;
+                byte[]? hdrLd = TryQueryZycolor81(transport, 0x62, null, minLen: 1, out byte[] hld) ? hld : null;
+
+                // Read 6-Axis Luminance (0x05, axes 0..5: R, Y, G, C, B, M; 0..100)
+                byte[] lumaBuf = new byte[6];
+                bool lumaOk = true;
+                for (byte axis = 0; axis < 6; axis++)
+                {
+                    if (TryQueryZycolor81(transport, 0x05, axis, minLen: 1, out byte[] ax) && ax[0] <= 100)
+                        lumaBuf[axis] = ax[0];
+                    else
+                    {
+                        lumaOk = false;
+                        break;
+                    }
+                }
+                byte[]? luma6 = lumaOk ? lumaBuf : null;
+
+                _log?.Invoke($"Zycolor81 ({transport.VendorName}): proto='{proto}' ver='{version}' wb={FormatHex(wbRgb)} lut={FormatHex(lutSlot)} hdr={FormatHex(calHeader)}");
+
+                return new FactoryCalibrationTelemetry(
+                    Success: true,
+                    VendorName: transport.VendorName,
+                    Protocol: proto,
+                    Version: version,
+                    FactoryWbRgbGain: wbRgb,
+                    ActiveLutSlot: lutSlot,
+                    CalibrationHeader: calHeader,
+                    Capabilities: caps,
+                    GamutMeta: gamut,
+                    PresetLutMeta: presetMeta,
+                    HdrLdState: hdrLd,
+                    SixAxisLuma: luma6,
+                    Message: $"{proto} {version}".Trim());
+            }, new FactoryCalibrationTelemetry(false, Message: "DDC bus busy (timeout)"));
+        }
+
+        public static string FormatHex(byte[]? bytes) =>
+            bytes == null || bytes.Length == 0 ? "—" : BitConverter.ToString(bytes).Replace('-', ' ');
     }
 }

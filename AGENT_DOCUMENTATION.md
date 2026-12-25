@@ -50,7 +50,7 @@ KTC-M27P6S-Control-Center/
 ├── docs/                             # Technical docs & cumulative history
 │   ├── DUALMODE_INTEGER_SCALING_GUIDE.md
 │   ├── FIRMWARE_RE_EUR_1.0.2.md
-│   ├── images/                       # UI screenshots (preview_*.png) & stripped macro photos (4K ref vs FHD 320Hz SC0+SC1)
+│   ├── images/                       # UI screenshots (preview_*.png) & subpixel macro photos (4K ref vs FHD 320Hz SC0+SC1)
 │   └── history/                      # Preserved earlier research snapshots & screenshots_v1.1/
 ├── tools/                            # Visual test helper (show_1080p_test.ps1, test_1080p_integer.png)
 ├── ktc_hsp_integer.ps1               # Standalone PowerShell reference script for FHD 320Hz integer scaling
@@ -156,7 +156,14 @@ Accessed strictly over raw DDC/CI (`0xCC 0xF1` handshake → `0xCC 0xA8` read / 
 | **SC0 HSP Filter (Left)** | `0x00142316` (`SC0_BK23_16`) | **R/W** | **`0x00`** (Nearest) or **`0x03`** (Bilinear) | Left half (`x=0..1919`) volatile RAM only — zero flash/EEPROM writes |
 | **SC1 HSP Filter (Right)** | `0x00152316` (`SC1_BK23_16`) | **R/W** | **`0x00`** (Nearest) or **`0x03`** (Bilinear) | Right half (`x=1920..3839`) volatile RAM only — both SC0 & SC1 must be set together |
 
-### 3.7 Permanent Hard-Block List (NEVER Implement or Transmit)
+### 3.7 Read-Only Factory Calibration & LUT Telemetry (`VCP 0x81`, `zycolor V5.0.1`)
+Accessed **strictly on-demand** (never background auto-polled, because `VCP 0x81` sets internal firmware flag `0x005D02C4 = 1`) over raw DDC/CI (`IRawDdcTransport`: NVIDIA NVAPI → AMD ADL2 → Intel IGCL) in `HspScalingService.ReadFactoryCalibrationTelemetry()`, locked to EDID **`SKG27AE`** and guarded by `Local\KtcMonitorDdcciMutex`:
+- **Protocol**: Non-MCCS `VCP 0x81` reply (`rx[0] == 0x6E && rx[1] == 0x6F`, payload length `rx[2] & 0x7F`, `120 ms` write-to-read + `40 ms` post-read settle).
+- **Read-only subcommands queried**: `0x01` (`"zycolor"`), `0x69` (`"V5.0.1"`), `0x0D` (Factory WB RGB Gain), `0x51` (Active LUT Slot), `0x55` (Calibration Header), `0x43` (Capabilities), `0x57` (Gamut Metadata), `0x58` (Preset LUT Metadata), `0x62` (HDR/LD Cal State), `0x05` (per-axis 6-Axis Luminance `0..5`).
+- **UI / CLI**: `System Set → Monitor Telemetry → Inspect Factory Calibration (0x81)` button (with on-demand Intel IGCL UAC fallback via hidden `ktc.exe --calibration-info --json --out <temp>`); `ktc.exe --calibration-info [--json]` (`--calibration` alias kept).
+- **Hard constraint**: Read-only `VCP 0x81` only — **never** transmit `VCP 0x82`, and never attempt to read `BlakLightTemp` or SAR ADC (`V-Sensor 0..3`).
+
+### 3.8 Permanent Hard-Block List (NEVER Implement or Transmit)
 - **`VCP 0xDD` SET**: USB OTA firmware flash trigger.
 - **`VCP 0x82` SET**: `zycolor` LUT/EEPROM/factory white-balance overwrite.
 - **`VCP 0x7B` SET**: KTC Factory tunnel (Factory Mode, Panel Time zeroing, SN/Burn-In writes).
@@ -246,6 +253,10 @@ ktc.exe -dm 4k
 ktc.exe --fhd-integer status
 ktc.exe --fhd-integer on
 ktc.exe --fhd-integer off
+
+# On-demand Read-Only Factory Calibration & LUT Telemetry (zycolor V5.0.1, VCP 0x81)
+ktc.exe --calibration-info
+ktc.exe --calibration-info --json
 
 # Set Local Dimming (off=0, auto=1, low=4, std=2, high=3)
 ktc.exe -ld high

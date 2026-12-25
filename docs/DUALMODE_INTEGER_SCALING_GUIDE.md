@@ -8,7 +8,7 @@ Practical host-side workarounds to eliminate the stock horizontal `HSP` bilinear
 
 ## Subpixel Macro Comparison: Native 4K Reference vs FHD `320 Hz` (`SC0 + SC1 = 0x00`)
 
-Captured on KTC M27P6S (`M270QAN07.SXO`) displaying [`tools/test_1080p_integer.png`](../tools/test_1080p_integer.png) (`Middle 2` region):
+Captured on KTC M27P6S (`M270QAN07.SXO`) displaying the test pattern from [tanalin.com/_x/dual-mode-monitor-test/](https://tanalin.com/_x/dual-mode-monitor-test/) (`Middle 2` region):
 
 | Native 4K Reference (`2×2` blocks) | FHD 320Hz `2×2` Integer Scaling (`SC0 + SC1 = 0x00`) |
 |---|---|

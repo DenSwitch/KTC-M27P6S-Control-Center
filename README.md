@@ -29,7 +29,7 @@ Built as a fast replacement for the official Electron-based KTC app, mirroring t
 |---|---|
 | ![Native 4K Reference 2x2](docs/images/fhd_integer_4k_ref_middle2.jpg) | ![FHD 320Hz 2x2 Integer Scaling](docs/images/fhd_integer_1080p_scaling_middle2.jpg) |
 
-Test pattern: [`tools/test_1080p_integer.png`](tools/test_1080p_integer.png) · Full guide: [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md)
+Test pattern: [tanalin.com/_x/dual-mode-monitor-test/](https://tanalin.com/_x/dual-mode-monitor-test/) · Full guide: [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md)
 
 </details>
 
@@ -74,7 +74,7 @@ Contains only what you need to run the app (no research docs or build clutter):
 | **`docs/`** | **Technical documentation & guides** |
 | ├─ [`docs/DUALMODE_INTEGER_SCALING_GUIDE.md`](docs/DUALMODE_INTEGER_SCALING_GUIDE.md) | FHD 320Hz `2×2` integer scaling guide, before/after macro photos, `3840×1080` timings, IPS retention note |
 | ├─ [`docs/FIRMWARE_RE_EUR_1.0.2.md`](docs/FIRMWARE_RE_EUR_1.0.2.md) | Complete `MERGE.bin` (`FW:EUR-1.0.2`) reverse-engineering reference (106 VCPs, `zycolor`, `0x7B`, `0xCC`, EDIDs, GPIO/SAR) |
-| ├─ `docs/images/` | UI screenshots (`preview_*.png`) & subpixel macro photos (`fhd_integer_4k_ref_middle2.jpg`, `fhd_integer_1080p_scaling_middle2.jpg`, EXIF stripped) |
+| ├─ `docs/images/` | UI screenshots (`preview_*.png`) & subpixel macro photos (`fhd_integer_4k_ref_middle2.jpg`, `fhd_integer_1080p_scaling_middle2.jpg`) |
 | ├─ [`docs/history/`](docs/history/) | Cumulative archive of earlier research snapshots & superseded specs (with errata banners) |
 | [`AGENT_DOCUMENTATION.md`](AGENT_DOCUMENTATION.md) | Maintainer & AI agent knowledge base, architecture, solved hardware bugs, and history table |
 | `LICENSE` / `.gitignore` | MIT License & Git exclusions |
@@ -96,7 +96,7 @@ Contains only what you need to run the app (no research docs or build clutter):
 - **Fast Lazy Loading & Auto-Discovered Favorites (~0.6s startup):** Queries visible controls on demand; other categories load on first visit and stay cached.
 - **Dynamic Custom Presets (`Presets`):** Add any of **all 51 writable monitor settings** (ordered 1:1 with the OSD — including **Crisp 2×2 Integer Scaling (FHD 320Hz)**, `Black Equalize`, `Gamma`, `User RGB`, `6-Axis Hue/Sat`, `Crosshair`, `RGB Light`, `Audio`, and `OSD` settings) via `+ Add Setting` or **Capture Current State**, with automatic Dual-Mode DP PHY re-negotiation, hardware-safe apply order, verification/retries, and backward-compatible migration of older `settings.json` presets.
 - **Multi-Monitor Selector & Strict KTC-Only Binding:** Real EDID friendly names (`M27P6S`, `M27P6`, etc.) persisted via `SelectedMonitorId`. Pass 1 matches `SKG27AE` / `MONITOR\SKG` / `MONITOR\KTC`; Pass 2 requires **both** `VCP 0xBD == 100` **and** `VCP 0xEF` (`max == 0x55CC`). Non-KTC displays show as *Unsupported* and are never probed in Pass 1.
-- **Live Scaler Telemetry, Custom Slider Pills & Loading Lock:** Hardware resolution & exact refresh (`3840×2160 @ 160.34Hz`), Usage Time (`0xC0`), H-Freq (`0xAC`), Power Control (`Standby / Off`), saved slider quick-value pills, and toggleable control locking while reading.
+- **Live Scaler Telemetry, Factory Calibration Inspector (`VCP 0x81`), Custom Slider Pills & Loading Lock:** Hardware resolution & exact refresh (`3840×2160 @ 160.34Hz`), Usage Time (`0xC0`), H-Freq (`0xAC`), Power Control (`Standby / Off`), on-demand read-only **`zycolor V5.0.1` (`VCP 0x81`)** factory WB RGB gain / LUT / 6-axis luminance telemetry via raw GPU I2C, saved slider quick-value pills, and toggleable control locking while reading.
 
 ---
 
@@ -111,8 +111,8 @@ Contains only what you need to run the app (no research docs or build clutter):
 1. Extract `KTC-M27P6S-Control-Center-win-x64.zip` to any folder.
 2. Run **`KtcMonitorControl.exe`** (or `.\ktc.exe --gui`) for the GUI.
 3. Optional: use **`ktc.exe`** from PowerShell, batch scripts, AutoHotkey, or StreamDeck (see [CLI Reference](#cli-reference-ktcexe)).
-4. *(Intel GPU only, for FHD 320Hz Integer Scaling):*
-   - Running **`KtcMonitorControl.exe` normally (non-elevated):** prompts UAC on demand by launching a hidden `ktc.exe --fhd-integer on|off` helper (fallback: `KtcQuickControl.exe`), keeping the GUI non-elevated.
+4. *(Intel GPU only, for FHD 320Hz Integer Scaling & `VCP 0x81` Calibration Info):*
+   - Running **`KtcMonitorControl.exe` normally (non-elevated):** prompts UAC on demand by launching a hidden `ktc.exe` helper (`--fhd-integer on|off` or `--calibration-info --json`), keeping the GUI non-elevated.
    - Running **`KtcMonitorControl.exe` as Administrator:** executes directly in-process via Intel IGCL — `ktc.exe` is **not** spawned.
 
 ---
@@ -152,6 +152,10 @@ The script stops running instances and publishes both **`ktc.exe`** (`KtcQuickCo
 .\ktc.exe --fhd-integer status
 .\ktc.exe --fhd-integer on
 .\ktc.exe --fhd-integer off
+
+# On-demand Read-Only Factory Calibration & LUT Telemetry (zycolor V5.0.1, VCP 0x81)
+.\ktc.exe --calibration-info
+.\ktc.exe --calibration-info --json
 
 # Gaming & image settings
 .\ktc.exe -b 75 -od adv --dac dac+ --lag on
